@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { ApplyAction } from "@/components/explore/apply-action";
+import { FreshnessBadge } from "@/components/explore/freshness-badge";
 import { useToast } from "@/components/providers/toast-provider";
 import { Button } from "@/components/ui/button";
 import { OrgMark } from "@/components/ui/opportunity-card";
@@ -210,6 +211,11 @@ export function JobCard({ job }: { job: JobCardData }) {
             )}
 
             {posted && <Meta icon={Radio}>{posted}</Meta>}
+
+            {/* Only when it warrants attention — a tick on every card is noise. */}
+            {job.freshness.state !== "fresh" && (
+              <FreshnessBadge freshness={job.freshness} />
+            )}
           </div>
 
           {/* Skills the employer actually asked for. Inferred ones are never

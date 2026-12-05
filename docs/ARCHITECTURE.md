@@ -140,6 +140,38 @@ tab and writes nothing. Only an explicit Track creates an `Application`, and
 only reaching the Applied stage stamps `appliedAt`. The board is the user's
 record of what they did, so it must contain only what they said they did.
 
+## Discovery
+
+```
+query ──▶ searchIds()          raw SQL, tsvector + trigram, ranked ids
+            │
+            ▼
+         buildWhere(filters, ids)   every other filter, one tested clause
+            │
+            ▼
+         searchExplore()       page, re-sorted by rank when relevant
+```
+
+Search is resolved to ids before the main query rather than inside it,
+because Prisma cannot express `tsvector @@ tsquery`. Doing it this way keeps
+stipend, batch, deadline and skill filters in the single clause that
+`verify-filters` already asserts against, instead of forking the search path
+into hand-written SQL that would drift from it.
+
+`recommend()` is deliberately pure — it takes jobs and a profile and returns
+an ordering. It does not query, which is what makes it cheap to exercise
+directly in `verify-intelligence` alongside the eligibility engine it wraps.
+
+The separation it exists to protect:
+
+| | Question | Failure handling |
+|---|---|---|
+| Eligibility | Does a stated rule exclude this person? | Removed, blocker named |
+| Relevance | Is this the kind of job they want? | Ranked lower |
+
+Unknown eligibility is neither. The job stays, and its verdict stays
+unresolved.
+
 ## Authentication
 
 Better Auth owns password hashing (scrypt), session tokens, verification

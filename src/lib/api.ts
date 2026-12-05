@@ -120,6 +120,44 @@ export interface JobCard {
   applicationUrl: string;
   sources: string[];
   intelligenceStatus: string;
+  lifecycle: string;
+  freshness: Freshness;
+}
+
+/**
+ * How current a listing is.
+ *
+ * Four distinct dates, because they mean four different things, plus a state
+ * the UI can colour. `stillListedAtSource` is deliberately not a claim that
+ * the application URL was tested — nothing fetches employer sites on render.
+ */
+export interface Freshness {
+  state: "fresh" | "aging" | "stale" | "closed";
+  label: string;
+  detail: string;
+  daysSinceVerified: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  lastVerifiedAt: string;
+  contentUpdatedAt: string;
+  stillListedAtSource: boolean;
+}
+
+export interface SectionsResponse {
+  sections: {
+    id: string;
+    title: string;
+    /** The rule that built this shelf. Always shown. */
+    because: string;
+    items: JobCard[];
+    total: number;
+    href: string;
+    /** Per-job explanations. Present on the recommended shelf only. */
+    reasons?: Record<string, string[]>;
+  }[];
+  /** Set when the user must fill something in before recommendations work. */
+  recommendationPrompt: string | null;
+  signedIn: boolean;
 }
 
 export interface JobsResponse {
@@ -254,6 +292,8 @@ export interface JobDetail {
   lastSeenAt: string;
   lastVerifiedAt: string;
   sources: SourceRef[];
+
+  freshness: Freshness;
 
   intelligenceStatus: string;
   /** Null until extraction has run — a normal state, not an error. */

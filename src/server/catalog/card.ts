@@ -1,3 +1,4 @@
+import { freshnessOf } from "@/server/catalog/freshness";
 import type { CatalogJob } from "@/server/catalog/types";
 
 /**
@@ -11,6 +12,8 @@ import type { CatalogJob } from "@/server/catalog/types";
  *  - `requiredSkills` holds only what the employer asked for; inferred skills
  *    never appear in a list, because a list has no room to label them.
  *  - Nulls in `eligibility` stay null. Nothing is defaulted to zero.
+ *  - `freshness` states how recently the listing was confirmed, so a card
+ *    can never present a three-week-old posting as current.
  */
 export function toCard(job: CatalogJob) {
   const intel = job.intelligence;
@@ -58,6 +61,8 @@ export function toCard(job: CatalogJob) {
     postedAt: job.postedAt,
     deadline: job.deadline,
     lastVerifiedAt: job.lastVerifiedAt,
+    lifecycle: job.lifecycle,
+    freshness: freshnessOf(job),
 
     requiredSkills: intel?.requiredSkills.map((s) => s.name) ?? [],
     preferredSkills: intel?.preferredSkills.map((s) => s.name) ?? [],

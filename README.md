@@ -373,11 +373,85 @@ the two is the obvious bug this design exists to prevent.
 There is no match percentage. Skill overlap is returned, labelled advisory,
 and does not move the verdict — the employer decides what is required.
 
+## Discovery
+
+### Search
+
+PostgreSQL full-text search, no external service. A generated `tsvector`
+column on `Opportunity` covers title (weight A), skills (B), location (C)
+and the description (D); company name lives on another table, so it is
+matched separately and given its own rank boost.
+
+Queries go through `websearch_to_tsquery`, so the search box behaves the way
+it looks like it should: `"account executive"` is a phrase, `-apac` excludes,
+`or` works. When a query parses to nothing — all punctuation, or only
+stopwords — it falls back to substring matching rather than returning zero
+results for a query the user can read words in.
+
+Search resolves to ranked ids first, then those ids go into the same `where`
+clause every other filter uses. That keeps stipend, batch, deadline and skill
+filters in one tested place instead of duplicating them into raw SQL. The id
+list is capped at `SEARCH_ID_LIMIT`.
+
+### Recommendations
+
+`src/server/recommendations/engine.ts` is a pure function over a profile and
+a list of jobs. One rule governs it:
+
+> **Eligibility and relevance are different questions and never mix.**
+
+A job the user is disqualified from is **removed** and reported in
+`excluded` with the blocker named — not down-ranked, which would still imply
+the role is open to them. A job whose eligibility is *unknown* is kept, with
+its verdict unresolved: silence from an employer is not a rejection.
+
+Every recommendation carries `reasons`, and each reason is a fact with a
+source — a skill the employer listed, a location the user chose. A job needs
+at least one reason derived from the *profile*; facts true of everyone (like
+"no experience required") can accompany a recommendation but never justify
+one on their own, or every entry-level posting would be recommended to
+everybody.
+
+**There is no match percentage, and there will not be one.** A number implies
+a calibrated model of someone's chances; what we actually have is what the
+employer wrote down and what the user typed into a form. The internal score
+exists only to sort, is never serialised, and has no units.
+
+### Shelves
+
+`GET /api/opportunities/sections` builds Explore's shelves from the same
+filters Explore itself uses: Recommended for you, Recently added, Closing
+soon, Remote, No experience required, Recently updated, and Internships for
+your graduation batch. Each carries a `because` line stating the rule that
+built it — a shelf whose selection criteria you cannot see is
+indistinguishable from an ad.
+
+Shelves with no jobs are dropped rather than rendered empty, and shelves only
+appear on an unfiltered view: once someone has searched, curated rows are in
+the way of what they asked for.
+
+### Freshness
+
+Job boards rot, and the cost of that silence lands on the applicant. So four
+dates are stated rather than implied — first discovered, last seen at source,
+last confirmed live, details last changed — plus a state: `fresh` (confirmed
+within 3 days), `aging`, `stale` (over 14 days), `closed`.
+
+Stale and closed listings are flagged in place. Fresh ones are shown quietly;
+a green tick on every card is noise.
+
+What this deliberately does **not** claim is that the application link was
+tested. Nothing fetches employer URLs on render — that would hammer their
+servers on every page view. What we know is whether the posting still appears
+in its source's feed, which is a weaker and more honest claim, and the
+wording says so.
+
 ### Product API
 
 | Endpoint | What it does |
 |---|---|
 | `/api/auth/*` | Better Auth: sign-up, sign-in, sign-out, verify, reset |
+| `GET /api/opportunities/sections` | Explore shelves, including recommendations |
 | `GET /api/jobs/[id]/eligibility` | Personalised verdict for the signed-in user |
 | `GET/POST/DELETE /api/alerts` | Saved searches (stored; nothing delivers them yet) |
 | `GET /api/opportunities` | Filtered, paginated search; `?facets=true` adds counts |

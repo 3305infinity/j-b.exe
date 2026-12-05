@@ -33,12 +33,30 @@ function daysAgo(days: number): Date {
   return date;
 }
 
-export function buildWhere(filters: ExploreFilters): Prisma.OpportunityWhereInput {
+export function buildWhere(
+  filters: ExploreFilters,
+  /**
+   * Ids from full-text search, when a query was given and resolved.
+   *
+   * `null` means "no search ran" — either there was no query, or it held
+   * nothing searchable and the caller fell back to substring matching.
+   * An empty array means "searched, found nothing", which must narrow to
+   * zero rather than being ignored.
+   */
+  searchIds: string[] | null = null,
+): Prisma.OpportunityWhereInput {
   const and: Prisma.OpportunityWhereInput[] = [
     { lifecycle: { in: (filters.lifecycles ?? VISIBLE) as never[] } },
   ];
 
-  if (filters.q) {
+  if (searchIds !== null) {
+    and.push({ id: { in: searchIds } });
+  } else if (filters.q) {
+    // Fallback for a query full-text search could not parse — all
+    // punctuation, or only stopwords. Substring matching is worse, but it
+    // is better than returning nothing for a query the user can read words
+    // in. The description is excluded here: an unindexed ILIKE over every
+    // description would be a sequential scan of the whole catalog.
     and.push({
       OR: [
         { title: { contains: filters.q, mode: "insensitive" } },

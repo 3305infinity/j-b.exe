@@ -121,8 +121,8 @@ async function main() {
     bail("Could not sign up. Start the server with a raised AUTH_SIGNUP_MAX.");
   }
 
-  const fresh = await me.get("/api/me");
-  const freshProfile = fresh.body as unknown as {
+  const newAccount = await me.get("/api/me");
+  const freshProfile = newAccount.body as unknown as {
     profile: { gradYear: number | null; cgpa: number | null };
     needsOnboarding: boolean;
   };
@@ -233,6 +233,20 @@ async function main() {
   const search = await me.get("/api/opportunities?q=engineer&limit=10");
   ok("search runs on the server", search.status === 200);
 
+  // Full-text search reaches into the description, not just the title. The
+  // term below appears in one posting's body and nowhere in its title.
+  const deep = await me.get("/api/opportunities?q=salesforce&limit=5");
+  const deepBody = deep.body as unknown as {
+    items: { title: string }[];
+    pagination: { total: number };
+  };
+  ok(
+    "search matches words in the description, not just the title",
+    deepBody.pagination.total > 0 &&
+      !deepBody.items[0].title.toLowerCase().includes("salesforce"),
+    deepBody.items[0]?.title,
+  );
+
   // The rule the whole filter layer is built around.
   const floored = await me.get("/api/opportunities?minStipend=1&limit=50");
   ok(
@@ -241,6 +255,49 @@ async function main() {
       .items.every((j) => j.compensation.kind === "paid"),
     "unknown is never treated as a match",
   );
+
+  /* ---------------------------------------------------------------------- */
+  step(4.5 as never, "Shelves and recommendations");
+
+  const shelves = await me.get("/api/opportunities/sections");
+  const shelfBody = shelves.body as unknown as {
+    sections: {
+      id: string;
+      because: string;
+      items: { id: string }[];
+      reasons?: Record<string, string[]>;
+    }[];
+    recommendationPrompt: string | null;
+  };
+
+  ok("the shelves loaded", shelves.status === 200);
+  ok(
+    "every shelf that renders has jobs in it",
+    shelfBody.sections.every((sec) => sec.items.length > 0),
+    "empty shelves are dropped, not shown empty",
+  );
+  ok(
+    "every shelf explains the rule that built it",
+    shelfBody.sections.every((sec) => sec.because.length > 0),
+  );
+
+  const recommended = shelfBody.sections.find((sec) => sec.id === "recommended");
+  if (recommended) {
+    const explained = recommended.items.every(
+      (job) => (recommended.reasons?.[job.id]?.length ?? 0) > 0,
+    );
+    ok("every recommendation says why it is there", explained);
+    ok(
+      "no recommendation carries a match percentage",
+      !JSON.stringify(recommended.reasons ?? {}).match(/\d+\s*%/),
+    );
+  } else {
+    ok(
+      "with nothing to match on, a prompt is shown instead of filler",
+      shelfBody.recommendationPrompt !== null,
+      shelfBody.recommendationPrompt ?? "",
+    );
+  }
 
   /* ---------------------------------------------------------------------- */
   step(5, "Open a job");
@@ -272,6 +329,33 @@ async function main() {
     "a last-verified timestamp is exposed",
     Boolean(Date.parse(job.lastVerifiedAt)),
     new Date(job.lastVerifiedAt).toISOString().slice(0, 10),
+  );
+
+  const fresh = (
+    job as unknown as {
+      freshness: {
+        state: string;
+        label: string;
+        firstSeenAt: string;
+        lastSeenAt: string;
+        contentUpdatedAt: string;
+        stillListedAtSource: boolean;
+      };
+    }
+  ).freshness;
+
+  ok(
+    "freshness is stated rather than implied",
+    ["fresh", "aging", "stale", "closed"].includes(fresh.state),
+    fresh.label,
+  );
+  ok(
+    "first discovered, last seen and last changed are all distinct fields",
+    Boolean(
+      Date.parse(fresh.firstSeenAt) &&
+        Date.parse(fresh.lastSeenAt) &&
+        Date.parse(fresh.contentUpdatedAt),
+    ),
   );
 
   if (job.intelligence) {

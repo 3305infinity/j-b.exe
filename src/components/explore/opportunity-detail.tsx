@@ -25,6 +25,10 @@ import {
 import { useToast } from "@/components/providers/toast-provider";
 import { EligibilityPanel } from "@/components/explore/eligibility-panel";
 import { ApplyAction } from "@/components/explore/apply-action";
+import {
+  FreshnessBadge,
+  FreshnessNotice,
+} from "@/components/explore/freshness-badge";
 import { JobCard } from "@/components/explore/job-card";
 import { Button } from "@/components/ui/button";
 import { OrgMark } from "@/components/ui/opportunity-card";
@@ -359,6 +363,8 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
         Back to Discover
       </Link>
 
+      <FreshnessNotice freshness={job.freshness} />
+
       {/* Header */}
       <div className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-start gap-4">
@@ -392,11 +398,10 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
                   {STAGE_META[tracked.stage]?.label ?? "On your board"}
                 </span>
               )}
-              {job.lifecycle === "CLOSED" || job.lifecycle === "EXPIRED" ? (
-                <span className="rounded-full border border-rose-400/30 bg-rose-400/10 px-2.5 py-0.5 text-[11.5px] font-medium text-rose-300">
-                  No longer listed at the source
-                </span>
-              ) : null}
+              <FreshnessBadge
+                freshness={job.freshness}
+                className="rounded-full border border-line bg-foreground/[0.04] px-2.5 py-0.5"
+              />
             </div>
           </div>
         </div>
@@ -738,11 +743,34 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
               )}
             </div>
 
-            <p className="mt-3 flex items-center gap-1.5 border-t border-line pt-3 text-[11.5px] text-muted-2">
-              <Clock className="size-3.5" />
-              Last confirmed at the source{" "}
-              {describePosted(job.lastVerifiedAt)?.replace("Posted ", "") ??
-                new Date(job.lastVerifiedAt).toDateString()}
+            {/*
+              Four dates, because they answer four different questions. A
+              single "updated" timestamp hides whether a listing changed or
+              was merely seen again.
+            */}
+            <dl className="mt-3 space-y-1.5 border-t border-line pt-3 text-[11.5px]">
+              {(
+                [
+                  ["First discovered", job.freshness.firstSeenAt],
+                  ["Last seen at source", job.freshness.lastSeenAt],
+                  ["Last confirmed live", job.freshness.lastVerifiedAt],
+                  ["Details last changed", job.freshness.contentUpdatedAt],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-3">
+                  <dt className="text-muted-2">{label}</dt>
+                  <dd className="shrink-0 text-muted">
+                    {new Date(value).toDateString()}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+
+            <p className="mt-2.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-muted-2">
+              <Clock className="mt-px size-3 shrink-0" />
+              {job.freshness.stillListedAtSource
+                ? "Still appearing in this source's feed. We do not test the application link itself — open it to be sure."
+                : "No longer appearing in this source's feed."}
             </p>
 
             {intel && (

@@ -13,6 +13,8 @@ import {
   RATE_DATE,
 } from "../src/server/intelligence/compensation/currency";
 import { evaluateEligibility } from "../src/server/intelligence/eligibility/engine";
+import { recommend } from "../src/server/recommendations/engine";
+import type { CatalogJob } from "../src/server/catalog/types";
 import { extractCompensation } from "../src/server/intelligence/extract/compensation";
 import {
   extractBranches,
@@ -1572,6 +1574,155 @@ const realEligible = evaluateEligibility(full, {
 });
 check("a matching candidate is eligible", realEligible.verdict === "ELIGIBLE", realEligible.verdict);
 check("every check is explained", realEligible.checks.every((c) => c.reason.length > 0));
+
+/* ---------------------------------------------------------------------- */
+section("Recommendations");
+
+/**
+ * Wraps an extracted intelligence record in the minimum catalog job the
+ * ranker reads, so these exercise the real engine rather than a mock of it.
+ */
+const asJob = (
+  id: string,
+  intelligence: typeof full,
+  patch: Partial<CatalogJob> = {},
+): CatalogJob =>
+  ({
+    id,
+    slug: id,
+    title: "Software Engineering Intern",
+    companyId: "c1",
+    companyName: "Example",
+    companySlug: "example",
+    companyMark: "EX",
+    type: "INTERNSHIP",
+    roleCategory: "ENGINEERING",
+    location: "Bengaluru, India",
+    city: null,
+    country: null,
+    mode: "REMOTE",
+    salaryMin: null,
+    salaryMax: null,
+    salaryCurrency: null,
+    salaryPeriod: null,
+    salaryRaw: null,
+    skills: [],
+    deadline: null,
+    postedAt: null,
+    experienceLevel: "NONE",
+    gradBatches: [],
+    degrees: [],
+    branches: [],
+    descriptionText: null,
+    descriptionHtml: null,
+    applicationUrl: "https://example.com/apply",
+    lifecycle: "ACTIVE",
+    lastSeenAt: new Date().toISOString(),
+    lastVerifiedAt: new Date().toISOString(),
+    closedAt: null,
+    contentHash: null,
+    sources: [],
+    intelligence,
+    intelligenceStatus: "COMPLETE",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    ...patch,
+  }) as CatalogJob;
+
+const matchingProfile = {
+  gradYear: 2027,
+  cgpa: 8.0,
+  backlogs: 0,
+  degree: "B.Tech",
+  branch: "CSE",
+  skills: ["Python"],
+  preferredModes: ["REMOTE"],
+  preferredTypes: ["INTERNSHIP"],
+  preferredLocations: ["Bengaluru"],
+};
+
+const ranked = recommend([asJob("job-match", full)], matchingProfile);
+
+check(
+  "an eligible, matching job is recommended",
+  ranked.items.length === 1,
+  `${ranked.items.length} returned`,
+);
+check(
+  "it is recommended with stated reasons",
+  (ranked.items[0]?.reasons.length ?? 0) > 0,
+  ranked.items[0]?.reasons.map((r) => r.label).join(" · "),
+);
+check(
+  "every reason names something concrete",
+  (ranked.items[0]?.reasons ?? []).every((r) => r.label.length > 10),
+);
+check(
+  "no score is exposed on the reasons themselves",
+  (ranked.items[0]?.reasons ?? []).every(
+    (r) => !/\d+\s*%/.test(r.label),
+  ),
+  "no fabricated match percentage",
+);
+
+/**
+ * The separation this whole design exists to protect: a candidate who fails
+ * a *stated* requirement is removed from recommendations with the blocker
+ * named — not quietly ranked lower, which would still imply the role is
+ * open to them.
+ */
+const blockedProfile = { ...matchingProfile, gradYear: 2024, cgpa: 5.0 };
+const blocked = recommend([asJob("job-blocked", full)], blockedProfile);
+
+check(
+  "a disqualified candidate gets no recommendation",
+  blocked.items.length === 0,
+);
+check(
+  "the job is reported as excluded, not silently dropped",
+  blocked.excluded.length === 1,
+);
+check(
+  "the exclusion says which requirement failed",
+  (blocked.excluded[0]?.because.length ?? 0) > 0,
+  blocked.excluded[0]?.because,
+);
+
+/**
+ * Unknown eligibility is not a disqualifier. An employer who stated nothing
+ * has not rejected anyone, so the job stays — with its verdict unresolved
+ * rather than upgraded to a pass.
+ */
+const unknownIntel = runRulesExtraction(
+  input({ descriptionText: "We are hiring a Python engineer. Remote." }),
+);
+const unknown = recommend([asJob("job-unknown", unknownIntel)], {
+  skills: ["Python"],
+  preferredModes: ["REMOTE"],
+});
+
+check(
+  "a job with no stated requirements is still recommended",
+  unknown.items.length === 1,
+);
+check(
+  "its eligibility is not reported as confirmed",
+  unknown.items[0]?.eligibility?.verdict !== "ELIGIBLE",
+  unknown.items[0]?.eligibility?.verdict,
+);
+
+check(
+  "a job with nothing in common is left out entirely",
+  recommend([asJob("job-nothing", unknownIntel)], { skills: ["Welding"] }).items
+    .length === 0,
+  "recommended must not mean any job at all",
+);
+
+const emptyProfile = recommend([asJob("job-any", full)], {});
+check(
+  "an empty profile is reported as empty rather than guessed at",
+  emptyProfile.profileIsEmpty === true,
+);
 }
 
 /* ========================================================================== */

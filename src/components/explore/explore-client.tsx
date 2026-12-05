@@ -13,6 +13,7 @@ import {
 import { ActiveFilterChips } from "@/components/explore/active-filter-chips";
 import { FilterPanel } from "@/components/explore/filter-panel";
 import { JobCard } from "@/components/explore/job-card";
+import { ExploreSections } from "@/components/explore/sections";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogTitle, SheetContent } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/input";
@@ -171,6 +172,13 @@ export function ExploreClient() {
           );
         })}
       </div>
+
+      {/*
+        Shelves only on the unfiltered view. Once someone has typed a query
+        or set a filter they have told us what they want, and pushing
+        curated rows above their results is just noise in the way.
+      */}
+      {activeCount === 0 && <ExploreSections className="pt-2" />}
 
       <div className="grid gap-6 lg:grid-cols-[272px_1fr]">
         {/* Desktop filters */}

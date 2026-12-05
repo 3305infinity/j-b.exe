@@ -1,4 +1,5 @@
 import { toCard } from "@/server/catalog/card";
+import { freshnessOf } from "@/server/catalog/freshness";
 import type { CatalogJob } from "@/server/catalog/types";
 
 /**
@@ -55,6 +56,8 @@ export function toDetail(job: CatalogJob, similar: CatalogJob[] = []) {
     lifecycle: job.lifecycle,
     lastSeenAt: job.lastSeenAt,
     lastVerifiedAt: job.lastVerifiedAt,
+    /** Four dates plus a plain-language verdict on how current this is. */
+    freshness: freshnessOf(job),
 
     /** Every source that reported this job, with its own external id. */
     sources: job.sources,
