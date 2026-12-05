@@ -763,3 +763,57 @@ model ExtractionHistory {
   @@index([extractionVersion])
   @@index([status])
 }
+
+/// Daily LLM spend, so a restart cannot hand out a fresh free-tier quota.
+///
+/// One row per provider per UTC day. The counters are the budget gate; the
+/// per-request detail lives in LlmRequestLog.
+model LlmUsageDay {
+  id String @id @default(cuid())
+
+  /// UTC date, YYYY-MM-DD.
+  day      String
+  provider String
+  model    String
+
+  requests         Int @default(0)
+  promptTokens     Int @default(0)
+  completionTokens Int @default(0)
+  errors           Int @default(0)
+  rateLimited      Int @default(0)
+
+  /// Set when the provider told us to back off; requests stop until then.
+  rateLimitedUntil DateTime?
+  lastRequestAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([day, provider])
+  @@index([day])
+}
+
+/// One row per model call. Append-only usage log.
+model LlmRequestLog {
+  id String @id @default(cuid())
+
+  provider String
+  model    String
+  /// Null for calls not tied to a specific job, e.g. the verify script.
+  opportunityId String?
+
+  promptTokens     Int @default(0)
+  completionTokens Int @default(0)
+  totalTokens      Int @default(0)
+
+  latencyMs Int
+  /// "ok" | "rejected" | "error" | "rate-limited" | "timeout"
+  status    String
+  error     String?
+
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([provider, status])
+  @@index([opportunityId])
+}

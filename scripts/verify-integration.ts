@@ -531,6 +531,27 @@ async function main() {
   );
 
   /* ---- a genuinely removed job does close ---- */
+
+  /*
+   * Closing requires a complete picture of the source: a partial board sync
+   * deliberately refuses to close, since it cannot know what the boards it
+   * skipped still list. Other greenhouse boards (e.g. one left by verify:e2e)
+   * are therefore disabled for this section and restored afterwards.
+   */
+  const otherBoards = (await ingestionStore.listBoards("greenhouse")).filter(
+    (b) => b.enabled && b.boardIdentifier !== "inttest",
+  );
+
+  for (const board of otherBoards) {
+    await ingestionStore.updateBoard(board.id, { enabled: false });
+  }
+
+  check(
+    "isolated the source for the close test",
+    true,
+    `${otherBoards.length} other board(s) temporarily disabled`,
+  );
+
   const feedShrunk = greenhouseFeed([
     { id: 9001, title: "Platform Engineering Intern", location: "Bengaluru", content: DESCRIPTION_V2 },
   ]);
@@ -542,12 +563,21 @@ async function main() {
     fetchImpl: feedShrunk,
   });
 
-  check("a genuinely vanished job is closed", sync4.itemsClosed === 1, String(sync4.itemsClosed));
-
+  /*
+   * Scoped to this suite's company. The run may also close listings from
+   * boards disabled just above — which is correct: a disabled board's jobs
+   * should close on the next full sync of its source.
+   */
   const closed = await prisma.opportunity.count({
     where: { company: { slug: "integration-test-org" }, lifecycle: "CLOSED" },
   });
-  check("lifecycle change persisted", closed === 1, String(closed));
+
+  check(
+    "a genuinely vanished job is closed",
+    sync4.itemsClosed >= 1,
+    `${sync4.itemsClosed} closed across the source`,
+  );
+  check("exactly this suite's vanished job closed", closed === 1, String(closed));
 
   const stillPresent = await prisma.opportunity.count({
     where: { company: { slug: "integration-test-org" } },
@@ -571,6 +601,55 @@ async function main() {
     fetchImpl: feedV2,
   });
   check("a returning job reopens", sync5.itemsReopened === 1, String(sync5.itemsReopened));
+
+  /* ---- a partial board sync must refuse to close ---- */
+  // Regression for the bug that syncing one board closed every other board's
+  // listings under the same source.
+  const siblingBoard = await ingestionStore.addBoard({
+    sourceId: "greenhouse",
+    boardIdentifier: "inttest-sibling",
+    companyName: "Integration Test Org",
+    enabled: true,
+  });
+
+  const partial = await runSync({
+    sourceId: "greenhouse",
+    store: ingestionStore,
+    boardIdentifiers: ["inttest"],
+    fetchImpl: greenhouseFeed([]),
+  });
+
+  check(
+    "a partial board sync closes nothing",
+    partial.itemsClosed === 0,
+    String(partial.itemsClosed),
+  );
+  check(
+    "and explains why it skipped close-missing",
+    partial.warnings.some((w) =>
+      w.toLowerCase().includes("skipped close-missing"),
+    ),
+    partial.warnings.join(" | "),
+  );
+
+  const survivors = await prisma.opportunity.count({
+    where: {
+      company: { slug: "integration-test-org" },
+      lifecycle: { notIn: ["CLOSED", "EXPIRED"] },
+    },
+  });
+  check(
+    "sibling-board listings survive a partial sync",
+    survivors > 0,
+    String(survivors),
+  );
+
+  await ingestionStore.updateBoard(siblingBoard.id, { enabled: false });
+
+  // Restore whatever we disabled, so the suite leaves no side effects.
+  for (const board of otherBoards) {
+    await ingestionStore.updateBoard(board.id, { enabled: true });
+  }
 
   /* ====================================================================== */
   section("Transaction safety and relationships");

@@ -40,6 +40,21 @@ import {
   parseLlmResponse,
   snippetIsGrounded,
 } from "../src/server/intelligence/llm/enhance";
+import {
+  MemoryBudgetTracker,
+  parseDuration,
+  parseRetryAfterMs,
+} from "../src/server/intelligence/llm/budget";
+import {
+  describeLlmConfig,
+  readLlmConfig,
+} from "../src/server/intelligence/llm/config";
+import {
+  GroqAuthError,
+  GroqProvider,
+  GroqRateLimitError,
+  GroqServerError,
+} from "../src/server/intelligence/llm/groq";
 import type { LlmProvider } from "../src/server/intelligence/llm/provider";
 import {
   processBatch,
@@ -813,6 +828,434 @@ const overwrite = applyLlmResponse(
   { gradBatches: { value: [2030], snippet: "Eligibility: 2026 batch only." } },
   "Eligibility: 2026 batch only.",
 );
+/* ---- configuration safety ---- */
+section("LLM configuration");
+
+/** Async variant: restores the environment only after the body settles. */
+async function withEnvAsync<T>(
+  vars: Record<string, string | undefined>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const saved: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(vars)) {
+    saved[k] = process.env[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+function withEnv<T>(vars: Record<string, string | undefined>, fn: () => T): T {
+  const saved: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(vars)) {
+    saved[k] = process.env[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  try {
+    return fn();
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+const unset = withEnv(
+  { LLM_PROVIDER: undefined, GROQ_API_KEY: undefined },
+  readLlmConfig,
+);
+check(
+  "no configuration means rules-only",
+  unset.provider === "rules-only" && unset.enabled === false,
+);
+
+const keyOnly = withEnv(
+  { LLM_PROVIDER: undefined, GROQ_API_KEY: "gsk_" + "a".repeat(40) },
+  readLlmConfig,
+);
+check(
+  "a key alone does not switch the provider on",
+  keyOnly.provider === "rules-only" && keyOnly.enabled === false,
+);
+check(
+  "but it says why the key is being ignored",
+  keyOnly.warnings.some((w) => w.includes("LLM_PROVIDER")),
+);
+
+// The guarantee this phase is built on: no accidental billing.
+for (const paid of ["anthropic", "openai", "gemini", "mistral"]) {
+  const cfg = withEnv({ LLM_PROVIDER: paid, GROQ_API_KEY: undefined }, readLlmConfig);
+  check(
+    `LLM_PROVIDER=${paid} is rejected, not silently used`,
+    cfg.provider === "rules-only" &&
+      cfg.enabled === false &&
+      cfg.errors.some((e) => e.includes("paid provider")),
+  );
+}
+
+const typo = withEnv({ LLM_PROVIDER: "grok" }, readLlmConfig);
+check(
+  "a typo'd provider is an error rather than a fallback",
+  typo.enabled === false && typo.errors.length > 0,
+  typo.errors[0],
+);
+
+const noKey = withEnv(
+  { LLM_PROVIDER: "groq", GROQ_API_KEY: undefined },
+  readLlmConfig,
+);
+check(
+  "groq without a key is a configuration error",
+  noKey.enabled === false && noKey.errors.some((e) => e.includes("GROQ_API_KEY")),
+);
+
+const good = withEnv(
+  { LLM_PROVIDER: "groq", GROQ_API_KEY: "gsk_" + "b".repeat(40) },
+  readLlmConfig,
+);
+check("a valid groq config enables the provider", good.enabled === true);
+check(
+  "the default model is the free gpt-oss-20b",
+  good.groq.model === "openai/gpt-oss-20b",
+  good.groq.model,
+);
+check(
+  "the base URL defaults to Groq's OpenAI-compatible endpoint",
+  good.groq.baseUrl === "https://api.groq.com/openai/v1",
+);
+
+const disabled = withEnv(
+  {
+    LLM_PROVIDER: "groq",
+    GROQ_API_KEY: "gsk_" + "c".repeat(40),
+    LLM_ENABLED: "false",
+  },
+  readLlmConfig,
+);
+check("LLM_ENABLED=false disables a valid provider", disabled.enabled === false);
+
+check(
+  "the describe helper never leaks the API key",
+  !JSON.stringify(describeLlmConfig(good)).includes("bbbb"),
+);
+
+/* ---- budget enforcement ---- */
+section("Free-tier budget");
+
+const budgetCfg = {
+  LLM_PROVIDER: "groq",
+  GROQ_API_KEY: "gsk_" + "d".repeat(40),
+  LLM_DAILY_REQUEST_BUDGET: "2",
+  LLM_DAILY_TOKEN_BUDGET: "100000",
+  LLM_MIN_REQUEST_INTERVAL_MS: "0",
+};
+
+await withEnvAsync(budgetCfg, async () => {
+  const { resetLlmConfig } = await import(
+    "../src/server/intelligence/llm/config"
+  );
+  resetLlmConfig();
+
+  const tracker = new MemoryBudgetTracker();
+
+  check("a fresh budget allows a request", (await tracker.check()).allowed);
+
+  const spend = {
+    provider: "groq",
+    model: "openai/gpt-oss-20b",
+    usage: { promptTokens: 100, completionTokens: 50, totalTokens: 150 },
+    latencyMs: 10,
+    status: "ok",
+  };
+
+  await tracker.record(spend);
+  check("one request still leaves room", (await tracker.check()).allowed);
+
+  await tracker.record(spend);
+  const spent = await tracker.check();
+  check(
+    "the request budget stops further calls",
+    !spent.allowed && spent.reason.includes("request budget"),
+    spent.allowed ? "still allowed" : spent.reason,
+  );
+
+  const status = await tracker.status();
+  check("status reports the spend", status.requestsUsed === 2 && status.tokensUsed === 300);
+  check("status reports exhaustion", status.exhausted === true);
+  check("usage is logged per request", tracker.recentRequests().length === 2);
+
+  /* --- exhaustion must not break extraction --- */
+  const exhaustedResult = await enhanceWithLlm(baseIntel, {
+    provider: stubProvider(async () => {
+      throw new Error("the model must not be called when the budget is spent");
+    }),
+    budget: tracker,
+  });
+
+  check(
+    "an exhausted budget skips the model without failing extraction",
+    exhaustedResult.intelligence === baseIntel,
+  );
+  check(
+    "and says the budget is why",
+    (exhaustedResult.skippedReason ?? "").includes("budget"),
+    exhaustedResult.skippedReason,
+  );
+
+  /* --- provider rate limit --- */
+  const limited = new MemoryBudgetTracker();
+  await limited.noteRateLimit(60_000);
+  const blocked = await limited.check();
+  check(
+    "a provider rate limit blocks further requests",
+    !blocked.allowed && blocked.reason.includes("rate limit"),
+  );
+  check(
+    "and reports how long to wait",
+    blocked.allowed === false && (blocked.retryAfterMs ?? 0) > 50_000,
+  );
+
+  const limitedStatus = await limited.status();
+  check("status surfaces the rate-limit window", limitedStatus.rateLimitedUntil !== null);
+
+  resetLlmConfig();
+});
+
+check(
+  "retry-after seconds are parsed",
+  parseRetryAfterMs(new Headers({ "retry-after": "3" })) === 3000,
+);
+check(
+  "Groq's duration format is parsed",
+  parseDuration("7.66s") === 7660,
+  String(parseDuration("7.66s")),
+);
+check("compound durations are parsed", parseDuration("2m59s") === 179000, String(parseDuration("2m59s")));
+check("garbage durations return null", parseDuration("soon") === null);
+check(
+  "x-ratelimit-reset is used when retry-after is absent",
+  parseRetryAfterMs(new Headers({ "x-ratelimit-reset-requests": "2s" })) === 2000,
+);
+
+/* ---- Groq provider error handling ---- */
+section("Groq provider");
+
+function groqWith(handler: () => Promise<Response>) {
+  return new GroqProvider(
+    {
+      provider: "groq",
+      enabled: true,
+      groq: {
+        apiKey: "gsk_" + "e".repeat(40),
+        model: "openai/gpt-oss-20b",
+        baseUrl: "https://api.groq.com/openai/v1",
+      },
+      limits: {
+        maxTokensPerJob: 1200,
+        dailyRequestBudget: 100,
+        dailyTokenBudget: 100000,
+        minRequestIntervalMs: 0,
+        timeoutMs: 5000,
+        maxAttempts: 2,
+        maxDescriptionChars: 12000,
+      },
+      errors: [],
+      warnings: [],
+    },
+    handler as unknown as typeof fetch,
+  );
+}
+
+function chatResponse(content: string, usage?: Record<string, number>) {
+  return new Response(
+    JSON.stringify({
+      model: "openai/gpt-oss-20b",
+      choices: [{ message: { content }, finish_reason: "stop" }],
+      usage: usage ?? {
+        prompt_tokens: 120,
+        completion_tokens: 30,
+        total_tokens: 150,
+      },
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+}
+
+const okProvider = groqWith(async () => chatResponse('{"minCgpa":null}'));
+const okResult = await okProvider.completeDetailed({ system: "s", user: "u" });
+check("a successful completion returns its text", okResult.text.includes("minCgpa"));
+check(
+  "token usage is reported",
+  okResult.usage?.totalTokens === 150,
+  JSON.stringify(okResult.usage),
+);
+check("the answering model is reported", okResult.model === "openai/gpt-oss-20b");
+
+const authProvider = groqWith(async () => {
+  return new Response('{"error":{"message":"invalid api key"}}', { status: 401 });
+});
+const authErr = await authProvider
+  .completeDetailed({ system: "s", user: "u" })
+  .then(() => null)
+  .catch((e) => e);
+check("a 401 raises a typed auth error", authErr instanceof GroqAuthError);
+check("an auth error is marked non-retryable", authErr.retryable === false);
+
+const limitProvider = groqWith(
+  async () =>
+    new Response("rate limited", {
+      status: 429,
+      headers: { "retry-after": "5" },
+    }),
+);
+const limitErr = await limitProvider
+  .completeDetailed({ system: "s", user: "u" })
+  .then(() => null)
+  .catch((e) => e);
+check("a 429 raises a typed rate-limit error", limitErr instanceof GroqRateLimitError);
+check("retry-after is carried on the error", limitErr.retryAfterMs === 5000);
+
+const serverErr = await groqWith(async () => new Response("boom", { status: 503 }))
+  .completeDetailed({ system: "s", user: "u" })
+  .then(() => null)
+  .catch((e) => e);
+check("a 5xx raises a typed server error", serverErr instanceof GroqServerError);
+check("a server error is retryable", serverErr.retryable === true);
+
+const truncated = groqWith(
+  async () =>
+    new Response(
+      JSON.stringify({
+        model: "openai/gpt-oss-20b",
+        choices: [{ message: { content: '{"minCgpa": 7' }, finish_reason: "length" }],
+        usage: { prompt_tokens: 10, completion_tokens: 1200, total_tokens: 1210 },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+);
+const truncatedResult = await truncated.completeDetailed({ system: "s", user: "u" });
+check(
+  "a truncated completion is flagged rather than parsed",
+  truncatedResult.truncated === true,
+);
+
+const emptyErr = await groqWith(
+  async () =>
+    new Response(
+      JSON.stringify({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+)
+  .completeDetailed({ system: "s", user: "u" })
+  .then(() => null)
+  .catch((e) => e);
+check("an empty completion is an error, not an empty result", emptyErr !== null);
+
+/* --- the request Groq actually receives --- */
+let captured: { url: string; body: Record<string, unknown> } | null = null;
+const capturing = groqWith(async (...args: unknown[]) => {
+  const [url, init] = args as [string, RequestInit];
+  captured = { url, body: JSON.parse(String(init.body)) };
+  return chatResponse("{}");
+});
+await capturing.completeDetailed({ system: "sys", user: "usr", maxTokens: 99999 });
+
+check(
+  "the request goes to Groq's chat-completions endpoint",
+  captured!.url === "https://api.groq.com/openai/v1/chat/completions",
+  captured!.url,
+);
+check(
+  "the configured free model is requested",
+  captured!.body.model === "openai/gpt-oss-20b",
+);
+check(
+  "structured JSON output is requested",
+  JSON.stringify(captured!.body.response_format) === '{"type":"json_object"}',
+);
+check(
+  "temperature is 0 so extraction is deterministic",
+  captured!.body.temperature === 0,
+);
+check(
+  "the per-job token ceiling caps an oversized request",
+  captured!.body.max_tokens === 1200,
+  String(captured!.body.max_tokens),
+);
+
+/* --- budget integration through the enhancer --- */
+const meteringTracker = new MemoryBudgetTracker();
+
+// Phrased so the rules extractor finds no CGPA ("cgpa"/"gpa" never appear),
+// leaving a real gap for the model to fill. Using a description the rules
+// already parse would prove nothing: the enhancer would correctly decline to
+// overwrite it.
+const GAP_DESCRIPTION = [
+  "About the role",
+  "We are hiring platform interns for a six month placement.",
+  "",
+  "Eligibility",
+  "Applicants should hold a cumulative grade point average of at least 7.2 out of 10,",
+  "and be available to start in the summer.",
+].join("\n");
+
+const meteredProvider = groqWith(async () =>
+  chatResponse(
+    '{"minCgpa":{"value":7.2,"snippet":"cumulative grade point average of at least 7.2"}}',
+  ),
+);
+
+const meteredIntel = runRulesExtraction(
+  input({ descriptionText: GAP_DESCRIPTION, opportunityId: "metered" }),
+);
+
+check(
+  "the rules extractor leaves this CGPA unparsed, so it is a real gap",
+  meteredIntel.eligibility.minCgpa.value === null,
+  String(meteredIntel.eligibility.minCgpa.value),
+);
+
+const metered = await enhanceWithLlm(meteredIntel, {
+  provider: meteredProvider,
+  budget: meteringTracker,
+});
+
+check(
+  "a grounded Groq value is accepted",
+  metered.intelligence.eligibility.minCgpa.value === 7.2,
+  String(metered.intelligence.eligibility.minCgpa.value),
+);
+check("the accepted value is attributed to the llm", metered.intelligence.eligibility.minCgpa.method === "llm");
+check("usage flows back to the caller", metered.usage?.totalTokens === 150);
+check(
+  "the call is metered against the budget",
+  (await meteringTracker.status()).requestsUsed === 1,
+);
+
+const rejectedTracker = new MemoryBudgetTracker();
+await enhanceWithLlm(meteredIntel, {
+  provider: groqWith(async () => chatResponse("not json at all")),
+  budget: rejectedTracker,
+  maxAttempts: 1,
+});
+check(
+  "a malformed response is still metered — it cost tokens",
+  (await rejectedTracker.status()).requestsUsed === 1,
+);
+check(
+  "and is logged as rejected rather than ok",
+  rejectedTracker.recentRequests()[0]?.status === "rejected",
+);
+
 check(
   "the LLM never overwrites a value the rules extractor proved",
   JSON.stringify(overwrite.intelligence.eligibility.gradBatches.value) ===

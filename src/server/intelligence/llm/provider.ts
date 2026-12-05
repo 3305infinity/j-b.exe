@@ -1,10 +1,21 @@
+import type { TokenUsage } from "@/server/intelligence/llm/budget";
+import { getLlmConfig } from "@/server/intelligence/llm/config";
+// groq.ts imports only *types* from this module, so the cycle is erased at
+// compile time and a static import is safe.
+import { GroqProvider } from "@/server/intelligence/llm/groq";
+
 /**
  * LLM provider port.
  *
  * The intelligence layer must work with no provider at all, so this is a
  * narrow interface with a null implementation as the default. Nothing in the
- * pipeline awaits an LLM without a timeout, and nothing fails because one was
- * unavailable — a missing provider simply means fewer gaps get filled.
+ * pipeline awaits a model without a timeout, and nothing fails because one
+ * was unavailable — a missing provider simply means fewer gaps get filled.
+ *
+ * Only two providers exist: `groq` (free tier) and `rules-only`. There is no
+ * paid provider in the codebase at all, which is a stronger guarantee than a
+ * configuration flag: a typo cannot enable billing for something that is not
+ * implemented.
  */
 
 export interface LlmRequest {
@@ -15,15 +26,31 @@ export interface LlmRequest {
   signal?: AbortSignal;
 }
 
+/** A completion plus what it cost, when the provider reports it. */
+export interface LlmCompletion {
+  text: string;
+  usage?: TokenUsage;
+  model?: string;
+  latencyMs?: number;
+  /** True when the model hit the token ceiling mid-answer. */
+  truncated?: boolean;
+  rateLimits?: Record<string, string | null>;
+}
+
 export interface LlmProvider {
   readonly id: string;
   readonly available: boolean;
   complete(request: LlmRequest): Promise<string>;
+  /**
+   * Optional richer form. Implemented by real providers so usage can be
+   * metered; stubs in tests may implement `complete` alone.
+   */
+  completeDetailed?(request: LlmRequest): Promise<LlmCompletion>;
 }
 
 /** Used when no provider is configured. Always reports unavailable. */
 export class NullLlmProvider implements LlmProvider {
-  readonly id = "none";
+  readonly id = "rules-only";
   readonly available = false;
 
   async complete(): Promise<string> {
@@ -31,71 +58,25 @@ export class NullLlmProvider implements LlmProvider {
   }
 }
 
-/**
- * Anthropic Messages API over plain fetch.
- *
- * Deliberately not using the SDK: this is one POST, and avoiding the
- * dependency keeps the server bundle small and the failure modes obvious.
- */
-export class AnthropicProvider implements LlmProvider {
-  readonly id = "anthropic";
-
-  constructor(
-    private readonly apiKey: string,
-    private readonly model = process.env.ANTHROPIC_MODEL ??
-      "claude-sonnet-5-5",
-    private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
-
-  get available(): boolean {
-    return Boolean(this.apiKey);
-  }
-
-  async complete(request: LlmRequest): Promise<string> {
-    const response = await this.fetchImpl("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": this.apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
-        model: this.model,
-        max_tokens: request.maxTokens ?? 1500,
-        system: request.system,
-        messages: [{ role: "user", content: request.user }],
-      }),
-      signal: request.signal,
-    });
-
-    if (!response.ok) {
-      const body = await response.text().catch(() => "");
-      throw new Error(
-        `Anthropic API returned ${response.status}: ${body.slice(0, 200)}`,
-      );
-    }
-
-    const json = (await response.json()) as {
-      content?: { type: string; text?: string }[];
-    };
-
-    const text = (json.content ?? [])
-      .filter((block) => block.type === "text")
-      .map((block) => block.text ?? "")
-      .join("");
-
-    if (!text) throw new Error("Anthropic API returned no text content");
-    return text;
-  }
-}
-
 let cached: LlmProvider | null = null;
 
+/**
+ * Resolves the configured provider.
+ *
+ * Returns the null provider for any configuration that is disabled, invalid
+ * or unset — never something that bills.
+ */
 export function getLlmProvider(): LlmProvider {
   if (cached) return cached;
 
-  const key = process.env.ANTHROPIC_API_KEY;
-  cached = key ? new AnthropicProvider(key) : new NullLlmProvider();
+  const config = getLlmConfig();
+
+  if (config.provider === "groq" && config.enabled) {
+    cached = new GroqProvider(config);
+    return cached;
+  }
+
+  cached = new NullLlmProvider();
   return cached;
 }
 
@@ -106,4 +87,15 @@ export function setLlmProvider(provider: LlmProvider | null): void {
 
 export function isLlmConfigured(): boolean {
   return getLlmProvider().available;
+}
+
+/** Normalises a completion from either provider shape. */
+export async function completeWithUsage(
+  provider: LlmProvider,
+  request: LlmRequest,
+): Promise<LlmCompletion> {
+  if (provider.completeDetailed) {
+    return provider.completeDetailed(request);
+  }
+  return { text: await provider.complete(request) };
 }

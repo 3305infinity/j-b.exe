@@ -19,7 +19,8 @@
     "extract:live": "tsx scripts/extract-live.ts",
     "verify:integration": "tsx scripts/verify-integration.ts",
     "verify:e2e": "tsx scripts/verify-e2e.ts",
-    "verify:real": "npm run verify:integration && npm run verify:e2e"
+    "verify:real": "npm run verify:integration && npm run verify:e2e",
+    "verify:groq": "tsx scripts/verify-groq.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

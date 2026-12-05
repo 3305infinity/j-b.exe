@@ -1,4 +1,14 @@
 import {
+  getBudgetTracker,
+  type BudgetTracker,
+} from "@/server/intelligence/llm/budget";
+import { getLlmConfig } from "@/server/intelligence/llm/config";
+import {
+  GroqAuthError,
+  GroqRateLimitError,
+} from "@/server/intelligence/llm/groq";
+import {
+  completeWithUsage,
   getLlmProvider,
   type LlmProvider,
 } from "@/server/intelligence/llm/provider";
@@ -25,9 +35,16 @@ import {
  *     all end the same way: return the rules result unchanged.
  */
 
-const DEFAULT_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS ?? 15_000);
-const MAX_ATTEMPTS = Number(process.env.LLM_MAX_ATTEMPTS ?? 2);
-const MAX_DESCRIPTION_CHARS = 12_000;
+/** Sleep helper for throttling and backoff. */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Exponential backoff with jitter, so retries do not synchronise. */
+function backoff(attempt: number, baseMs = 800, capMs = 20_000): number {
+  const exponential = Math.min(capMs, baseMs * 2 ** attempt);
+  return Math.round(exponential / 2 + Math.random() * (exponential / 2));
+}
 
 const SYSTEM_PROMPT = `You extract structured facts from job descriptions.
 
@@ -181,6 +198,10 @@ export interface EnhanceResult {
   rejected: string[];
   /** Set when the LLM was skipped or failed; extraction still succeeded. */
   skippedReason?: string;
+  /** Tokens spent, when the provider reported them. */
+  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+  /** The model that actually answered. */
+  model?: string;
 }
 
 function gapsIn(intel: JobIntelligence): string[] {
@@ -226,11 +247,21 @@ export async function enhanceWithLlm(
     provider?: LlmProvider;
     timeoutMs?: number;
     maxAttempts?: number;
+    budget?: BudgetTracker | null;
+    opportunityId?: string;
   } = {},
 ): Promise<EnhanceResult> {
+  const config = getLlmConfig();
   const provider = options.provider ?? getLlmProvider();
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const maxAttempts = options.maxAttempts ?? MAX_ATTEMPTS;
+  const timeoutMs = options.timeoutMs ?? config.limits.timeoutMs;
+  const maxAttempts = options.maxAttempts ?? config.limits.maxAttempts;
+
+  // Budget tracking is skipped entirely when a stub provider is injected
+  // without one, so the existing offline tests keep their exact behaviour.
+  const budget =
+    options.budget === null
+      ? null
+      : (options.budget ?? (options.provider ? null : await getBudgetTracker()));
 
   const description = intel.sourceDescription ?? "";
 
@@ -262,6 +293,21 @@ export async function enhanceWithLlm(
     };
   }
 
+  /* --- free-tier budget gate ------------------------------------------ */
+  if (budget) {
+    const decision = await budget.check();
+    if (!decision.allowed) {
+      // Running out of quota is a normal, handled state: rules extraction
+      // already produced a usable record, so we return it unchanged.
+      return {
+        intelligence: intel,
+        filled: [],
+        rejected: [],
+        skippedReason: `LLM budget: ${decision.reason}`,
+      };
+    }
+  }
+
   const user = [
     `Extract these fields: ${gaps.join(", ")}.`,
     "",
@@ -270,34 +316,98 @@ export async function enhanceWithLlm(
     "",
     "Job description:",
     "---",
-    description.slice(0, MAX_DESCRIPTION_CHARS),
+    description.slice(0, config.limits.maxDescriptionChars),
     "---",
   ].join("\n");
 
   let lastError: unknown;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    // Stay under the free-tier request rate.
+    if (budget) {
+      const wait = budget.throttleDelayMs();
+      if (wait > 0) await sleep(wait);
+    }
+
+    const started = Date.now();
+
     try {
-      const raw = await withTimeout(
+      const completion = await withTimeout(
         (signal) =>
-          provider.complete({
+          completeWithUsage(provider, {
             system: SYSTEM_PROMPT,
             user,
-            maxTokens: 1500,
+            maxTokens: config.limits.maxTokensPerJob,
             signal,
           }),
         timeoutMs,
       );
 
-      const parsed = parseLlmResponse(raw);
+      const usage = completion.usage ?? {
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+      };
+
+      const parsed = completion.truncated
+        ? null
+        : parseLlmResponse(completion.text);
+
+      await budget?.record({
+        provider: provider.id,
+        model: completion.model ?? "unknown",
+        opportunityId: options.opportunityId ?? intel.opportunityId,
+        usage,
+        latencyMs: completion.latencyMs ?? Date.now() - started,
+        status: parsed ? "ok" : "rejected",
+        error: completion.truncated
+          ? "Completion truncated at the token ceiling"
+          : parsed
+            ? null
+            : "Malformed JSON",
+      });
+
       if (!parsed) {
-        lastError = new Error("Malformed JSON from model");
+        lastError = new Error(
+          completion.truncated
+            ? "Model output truncated at the token limit"
+            : "Malformed JSON from model",
+        );
         continue;
       }
 
-      return applyLlmResponse(intel, parsed, description);
+      const applied = applyLlmResponse(intel, parsed, description);
+      return { ...applied, usage, model: completion.model };
     } catch (error) {
       lastError = error;
+
+      const isRateLimit = error instanceof GroqRateLimitError;
+      const isAuth = error instanceof GroqAuthError;
+
+      await budget?.record({
+        provider: provider.id,
+        model: config.groq.model,
+        opportunityId: options.opportunityId ?? intel.opportunityId,
+        usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+        latencyMs: Date.now() - started,
+        status: isRateLimit ? "rate-limited" : "error",
+        error: error instanceof Error ? error.message : String(error),
+      });
+
+      if (isRateLimit) {
+        // Honour the provider's own retry-after rather than guessing.
+        const retryAfterMs = error.retryAfterMs ?? backoff(attempt);
+        await budget?.noteRateLimit(retryAfterMs);
+        // Do not burn the remaining attempts waiting out a long window.
+        if (retryAfterMs > timeoutMs) break;
+        await sleep(retryAfterMs);
+        continue;
+      }
+
+      // A bad key will never succeed; retrying wastes quota and time.
+      if (isAuth) break;
+
+      if (attempt < maxAttempts - 1) await sleep(backoff(attempt));
     }
   }
 

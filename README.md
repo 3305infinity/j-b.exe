@@ -38,9 +38,10 @@ npm run verify:intelligence # 167 checks: extraction, eligibility, LLM failure
 npm run verify:all          # the three above, no infrastructure needed
 
 # Real infrastructure. Needs DATABASE_URL + REDIS_URL; no in-memory fallback.
-npm run verify:integration  # 61 checks against real PostgreSQL + Redis
+npm run verify:integration  # 65 checks against real PostgreSQL + Redis
 npm run verify:e2e          # the 9-stage journey, incl. a live ATS
-npm run verify:real         # both of the above
+npm run verify:groq         # the Groq provider; SKIPPED without GROQ_API_KEY
+npm run verify:real         # integration + e2e
 ```
 
 No environment variables are needed to run it.
@@ -210,6 +211,12 @@ only" and the candidate's graduation year is unset, the verdict is
 
 ### The LLM is optional
 
+The provider is **Groq's free tier** (`openai/gpt-oss-20b`). No paid provider
+is implemented in the codebase at all, and naming one in `LLM_PROVIDER` is a
+configuration error rather than a fallback. Daily request and token budgets
+are enforced in Postgres; when the free quota is spent the pipeline simply
+stops calling the model and carries on.
+
 Rules-based extraction is the primary path: deterministic, offline, always
 available. The LLM only fills gaps, under three rules enforced in code:
 
@@ -341,8 +348,9 @@ checks against each mode's surface. Dark mode has its own validated steps.
   the in-memory client catalog, not the persistent one. The **product APIs**
   are wired to PostgreSQL and verified end to end; connecting the UI pages to
   them is the remaining step.
-- The LLM enhancer has never made a real API call — it is exercised only
-  through stub providers. Rules extraction is the verified path.
+- **The Groq integration has never completed an authenticated call.** No API
+  key was available, so `verify:groq` reports SKIPPED. The live endpoint and
+  its 401 path *are* verified; the success path is covered only by stubs.
 - Only Greenhouse was used for end-to-end verification. The other five
   connectors are covered by the offline suite and by live fetches, but not by
   the full persist → queue → extract → API journey.

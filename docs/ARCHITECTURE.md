@@ -99,6 +99,63 @@ With `INGESTION_STORE=prisma` and `DATABASE_URL` set, ingestion persists and
 the product APIs read it. Without them, all three layers fall back to
 in-memory stores with identical semantics, so the app runs with no database.
 
+## LLM provider
+
+Only two providers exist: `groq` (free tier) and `rules-only`. No paid
+provider is implemented anywhere in the codebase, which is a stronger
+guarantee than a config flag — a typo cannot enable billing for something
+that does not exist. Naming one (`LLM_PROVIDER=anthropic`) is a hard
+configuration error, not a fallback.
+
+```
+LLM_PROVIDER=groq
+GROQ_API_KEY=gsk_...
+GROQ_MODEL=openai/gpt-oss-20b     # free tier
+LLM_ENABLED=true
+```
+
+Groq is called over its OpenAI-compatible `/chat/completions` endpoint with
+plain `fetch` — one POST and one JSON parse, so no SDK is needed. Requests
+use `temperature: 0` and `response_format: {type: "json_object"}`.
+
+### Free-tier protection
+
+Running out of quota is a *handled state*, not an error. When the budget is
+spent the pipeline stops calling the model and carries on with rules
+extraction; no job is dropped and nothing escalates to a paid plan.
+
+| Control | Default | Env |
+|---|---|---|
+| Tokens per job | 1,200 | `LLM_MAX_TOKENS_PER_JOB` |
+| Requests per UTC day | 500 | `LLM_DAILY_REQUEST_BUDGET` |
+| Tokens per UTC day | 400,000 | `LLM_DAILY_TOKEN_BUDGET` |
+| Min gap between calls | 2,000 ms | `LLM_MIN_REQUEST_INTERVAL_MS` |
+| Timeout | 20,000 ms | `LLM_TIMEOUT_MS` |
+| Attempts | 2 | `LLM_MAX_ATTEMPTS` |
+
+Spend is tracked per UTC day in `LlmUsageDay` with atomic increments, so two
+workers cannot both read "499 of 500 used" and each decide they have room,
+and a restart cannot reset the day's quota. Every call is logged to
+`LlmRequestLog` with tokens, latency and outcome.
+
+A `429` honours Groq's own `retry-after` / `x-ratelimit-reset-*` headers
+rather than guessing a backoff. A `401` is never retried — a bad key will not
+become valid, and retrying burns quota for nothing.
+
+### What the model is allowed to do
+
+It fills gaps rules extraction left, and nothing else:
+
+- It **never overwrites** a value the rules extractor already proved.
+- Every value must carry a quote that appears **verbatim** in the
+  description; ungrounded values are discarded and recorded as a warning.
+- Values are range-checked (CGPA 0–10, batches 2018–2034) even when quoted.
+- A truncated completion is treated as malformed, not as an opinion.
+- Inferred skills can never become requirements.
+
+Provider status, the day's spend and the reason the model is idle are exposed
+at `GET /api/admin/extraction`.
+
 ## Verification
 
 | Command | What it covers | Infrastructure |
@@ -108,6 +165,7 @@ in-memory stores with identical semantics, so the app runs with no database.
 | `npm run verify:intelligence` | extraction, eligibility, LLM failure modes | stubbed LLM |
 | `npm run verify:integration` | persistence, queueing, transactions | **real PG + Redis** |
 | `npm run verify:e2e` | the full 9-stage journey | **real PG + Redis + live ATS** |
+| `npm run verify:groq` | the Groq provider | **live Groq API** (SKIPPED without a key) |
 
 `verify:integration` and `verify:e2e` refuse to run without `DATABASE_URL`
 and `REDIS_URL`. They have no in-memory fallback by design — the guarantees
