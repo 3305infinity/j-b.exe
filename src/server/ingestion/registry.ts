@@ -1,0 +1,71 @@
+import { SOURCE_CATALOG } from "@/lib/sources/catalog";
+import { ashbyConnector } from "@/server/ingestion/connectors/ashby";
+import { greenhouseConnector } from "@/server/ingestion/connectors/greenhouse";
+import { leverConnector } from "@/server/ingestion/connectors/lever";
+import { placeholderConnectors } from "@/server/ingestion/connectors/placeholder";
+import { recruiteeConnector } from "@/server/ingestion/connectors/recruitee";
+import { smartRecruitersConnector } from "@/server/ingestion/connectors/smartrecruiters";
+import { workableConnector } from "@/server/ingestion/connectors/workable";
+import { redditDiscoveryConnector } from "@/server/ingestion/discovery/reddit";
+import { serpApiDiscoveryConnector } from "@/server/ingestion/discovery/serpapi";
+import type { JobConnector } from "@/server/ingestion/types";
+
+/**
+ * Every connector the engine knows about.
+ *
+ * Implemented sources are listed explicitly; everything else in the catalog
+ * gets a placeholder that fails loudly with its access requirement. That way
+ * the registry always covers the full catalog, and adding a source to the
+ * catalog without implementing it can never silently do nothing.
+ */
+const IMPLEMENTED: JobConnector[] = [
+  greenhouseConnector,
+  leverConnector,
+  ashbyConnector,
+  workableConnector,
+  recruiteeConnector,
+  smartRecruitersConnector,
+  serpApiDiscoveryConnector,
+  redditDiscoveryConnector,
+];
+
+const BY_ID = new Map<string, JobConnector>();
+
+for (const connector of [...IMPLEMENTED, ...placeholderConnectors]) {
+  // Implemented connectors win over the placeholder for the same id.
+  if (!BY_ID.has(connector.meta.id)) BY_ID.set(connector.meta.id, connector);
+}
+
+/** Fails at module load if the catalog and registry ever drift apart. */
+const missing = SOURCE_CATALOG.filter((s) => !BY_ID.has(s.id));
+if (missing.length > 0) {
+  throw new Error(
+    `Source catalog entries with no connector: ${missing
+      .map((s) => s.id)
+      .join(", ")}`,
+  );
+}
+
+export const CONNECTORS: JobConnector[] = SOURCE_CATALOG.map(
+  (s) => BY_ID.get(s.id)!,
+);
+
+export function getConnector(sourceId: string): JobConnector | undefined {
+  return BY_ID.get(sourceId);
+}
+
+export function requireConnector(sourceId: string): JobConnector {
+  const connector = BY_ID.get(sourceId);
+  if (!connector) throw new Error(`Unknown source: ${sourceId}`);
+  return connector;
+}
+
+/** Connectors that can actually fetch listings right now. */
+export function runnableConnectors(): JobConnector[] {
+  return CONNECTORS.filter((c) => c.meta.kind !== "PLACEHOLDER");
+}
+
+/** Connectors that pull job listings, excluding discovery-only sources. */
+export function listingConnectors(): JobConnector[] {
+  return runnableConnectors().filter((c) => c.meta.group === "ats");
+}

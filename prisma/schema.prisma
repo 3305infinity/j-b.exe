@@ -1,0 +1,765 @@
+// Noddy — database schema.
+//
+// Covers both the product surface (users, saved items, applications) and the
+// ingestion engine (sources, companies, raw payloads, sync runs, dedup).
+//
+// Bring it up with:
+//   1. Set DATABASE_URL in .env (see .env.example)
+//   2. npx prisma migrate dev --name init
+//   3. INGESTION_STORE=prisma npm run ingest -- --source greenhouse
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Prisma 7 takes the connection URL from prisma.config.ts (for migrations)
+// and from the adapter passed to PrismaClient (at runtime).
+datasource db {
+  provider = "postgresql"
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                   Enums                                    */
+/* -------------------------------------------------------------------------- */
+
+enum OpportunityType {
+  INTERNSHIP
+  FULL_TIME
+  PART_TIME
+  HACKATHON
+  BUILDATHON
+  COMPETITION
+  SCHOLARSHIP
+  FELLOWSHIP
+  RESEARCH
+  PROGRAM
+}
+
+enum WorkMode {
+  REMOTE
+  HYBRID
+  ONSITE
+  UNKNOWN
+}
+
+enum ExperienceLevel {
+  NONE
+  ENTRY
+  MID
+  UNKNOWN
+}
+
+enum RoleCategory {
+  ENGINEERING
+  DATA
+  DESIGN
+  PRODUCT
+  RESEARCH
+  BUSINESS
+  OTHER
+}
+
+/// Where a connector gets its data, and what that implies about trust.
+enum ConnectorKind {
+  /// Documented public JSON API, no credentials.
+  PUBLIC_API
+  /// Official API requiring a key or OAuth.
+  AUTHENTICATED_API
+  /// Partner or licensed feed.
+  PARTNER_FEED
+  /// Structured feed published for syndication (RSS/XML/JSON).
+  SYNDICATION_FEED
+  /// Not implemented — access requirements documented on the Source row.
+  PLACEHOLDER
+}
+
+enum SourceHealth {
+  HEALTHY
+  DEGRADED
+  FAILING
+  /// Never run, or disabled.
+  UNKNOWN
+}
+
+/// A listing's position in its lifecycle, as observed across syncs.
+enum JobLifecycle {
+  /// Seen for the first time in the most recent sync.
+  NEW
+  /// Present and unchanged, or changed in content.
+  ACTIVE
+  /// Disappeared from its source feed.
+  CLOSED
+  /// Had a deadline, and it has passed.
+  EXPIRED
+  /// Was CLOSED or EXPIRED and has reappeared.
+  REOPENED
+}
+
+enum SyncStatus {
+  RUNNING
+  SUCCESS
+  PARTIAL
+  FAILED
+}
+
+/// How an extracted value was obtained, loosely ordered by trustworthiness.
+enum ExtractionMethod {
+  SOURCE_FIELD
+  PATTERN
+  TAXONOMY
+  LLM
+  INFERENCE
+}
+
+enum ExtractionStatus {
+  PENDING
+  PROCESSING
+  COMPLETE
+  PARTIAL
+  FAILED
+  NEEDS_REVIEW
+}
+
+/// REQUIRED and PREFERRED come from the employer. INFERRED is ours and is
+/// advisory only — it must never be rendered as a requirement.
+enum SkillRequirement {
+  REQUIRED
+  PREFERRED
+  INFERRED
+}
+
+/// UNDISCLOSED (employer said nothing) and UNPAID (employer said it pays
+/// nothing) are deliberately distinct and must never collapse into one.
+enum CompensationKind {
+  PAID
+  UNPAID
+  UNDISCLOSED
+  PERFORMANCE_BASED
+}
+
+enum ApplicationStage {
+  INTERESTED
+  APPLIED
+  ASSESSMENT
+  INTERVIEW
+  OFFER
+  REJECTED
+}
+
+/* -------------------------------------------------------------------------- */
+/*                              Ingestion registry                            */
+/* -------------------------------------------------------------------------- */
+
+/// One row per connector. The registry the scheduler reads from.
+model Source {
+  id   String @id
+  /// Human-readable name shown in the UI's source filter.
+  label String
+  kind  ConnectorKind
+
+  enabled Boolean @default(false)
+
+  /// How often the scheduler should run this source.
+  syncIntervalMinutes Int @default(360)
+  /// Minimum gap between individual HTTP calls, enforced per source.
+  minRequestIntervalMs Int @default(1000)
+  /// Hard cap on listings pulled per run, to bound a runaway source.
+  maxItemsPerRun Int @default(2000)
+
+  lastSyncStartedAt   DateTime?
+  lastSuccessfulSyncAt DateTime?
+  lastFailureAt       DateTime?
+  lastError           String?
+
+  health              SourceHealth @default(UNKNOWN)
+  consecutiveFailures Int          @default(0)
+
+  /// Why this source is not implemented, for PLACEHOLDER connectors.
+  accessRequirement String?
+  /// Terms-of-service / robots notes worth keeping next to the connector.
+  complianceNote    String?
+
+  boards    SourceBoard[]
+  syncRuns  SyncRun[]
+  jobRefs   OpportunitySource[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([enabled, health])
+}
+
+/// A single board under a source: one Greenhouse token, one Lever slug, etc.
+model SourceBoard {
+  id String @id @default(cuid())
+
+  sourceId String
+  source   Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  /// The identifier the connector needs — board token, account slug, subdomain.
+  boardIdentifier String
+  companyId       String?
+  company         Company? @relation(fields: [companyId], references: [id])
+
+  enabled Boolean @default(true)
+
+  lastSuccessfulSyncAt DateTime?
+  lastJobCount         Int       @default(0)
+  consecutiveFailures  Int       @default(0)
+  lastError            String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([sourceId, boardIdentifier])
+  @@index([sourceId, enabled])
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                  Companies                                 */
+/* -------------------------------------------------------------------------- */
+
+model Company {
+  id   String @id @default(cuid())
+  /// Normalised slug used for matching across sources.
+  slug String @unique
+  name String
+
+  website    String?
+  careersUrl String?
+  domain     String?
+  logoUrl    String?
+  /// Two-letter fallback mark when no logo is available.
+  mark       String
+
+  /// Only set when a human or a source actually told us.
+  about    String? @db.Text
+  teamSize String?
+
+  boards        SourceBoard[]
+  opportunities Opportunity[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([domain])
+}
+
+/// A career page found by discovery but not yet confirmed or registered.
+model DiscoveredCompany {
+  id String @id @default(cuid())
+
+  name       String
+  domain     String?
+  careersUrl String
+
+  /// Which ATS the detector thinks this is, if any.
+  detectedAts       String?
+  detectedBoardId   String?
+  /// 0..1 — how sure the detector is.
+  confidence        Float   @default(0)
+
+  /// Where the lead came from: "serpapi", "manual", "crawl".
+  discoveredVia String
+  /// Raw evidence the detector matched on, for auditing a bad guess.
+  evidence      Json?
+
+  /// Set once a SourceBoard has been created from this lead.
+  promotedAt   DateTime?
+  rejectedAt   DateTime?
+  rejectReason String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([careersUrl])
+  @@index([detectedAts, promotedAt])
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                Opportunities                               */
+/* -------------------------------------------------------------------------- */
+
+/// The canonical listing. One row per real-world job, however many sources
+/// reported it — see OpportunitySource for the per-source references.
+model Opportunity {
+  id String @id @default(cuid())
+
+  /// Stable slug derived from company + title + location.
+  slug String @unique
+
+  title String
+
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id])
+
+  type         OpportunityType
+  roleCategory RoleCategory    @default(OTHER)
+
+  location String?
+  /// Parsed city/country when the source was specific enough.
+  city     String?
+  country  String?
+  mode     WorkMode @default(UNKNOWN)
+
+  /// NEVER inferred. Null unless the source stated a figure and a period.
+  salaryMin      Int?
+  salaryMax      Int?
+  salaryCurrency String?
+  salaryPeriod   String?
+  /// Exactly as the source wrote it.
+  salaryRaw      String?
+
+  skills String[]
+
+  /// NEVER invented — null when the source gave no deadline.
+  deadline DateTime?
+  postedAt DateTime?
+
+  experienceLevel ExperienceLevel @default(UNKNOWN)
+  /// Only populated when a source actually states eligibility.
+  gradBatches     Int[]
+  degrees         String[]
+  branches        String[]
+
+  /// Source-provided description. Never generated.
+  descriptionHtml String? @db.Text
+  descriptionText String? @db.Text
+
+  /// The canonical place to apply. Always a source URL, never synthesised.
+  applicationUrl String
+
+  lifecycle JobLifecycle @default(NEW)
+  /// When this listing was last seen in any source feed.
+  lastSeenAt   DateTime  @default(now())
+  /// When we last confirmed it is still live at the source.
+  lastVerifiedAt DateTime @default(now())
+  closedAt     DateTime?
+  reopenedAt   DateTime?
+
+  /// Hash of the fields that matter, to detect real content changes.
+  contentHash String?
+
+  sources      OpportunitySource[]
+  savedBy      SavedOpportunity[]
+  applications Application[]
+  intelligence JobIntelligence?
+  extractionHistory ExtractionHistory[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([type, lifecycle])
+  @@index([companyId])
+  @@index([lifecycle, lastSeenAt])
+  @@index([deadline])
+  @@index([postedAt])
+}
+
+/// A single source's view of a canonical Opportunity.
+///
+/// Several of these can point at one Opportunity when the same job is found on
+/// Greenhouse and on an aggregator. The raw payload is kept verbatim so a
+/// normalisation bug can be re-run without re-fetching.
+model OpportunitySource {
+  id String @id @default(cuid())
+
+  opportunityId String
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  sourceId String
+  source   Source @relation(fields: [sourceId], references: [id])
+
+  /// The source's own identifier for this posting.
+  externalId String
+  /// The source's own URL for this posting.
+  externalUrl String
+
+  /// Verbatim payload as received. Never edited.
+  rawPayload Json
+
+  /// True for the source that currently supplies the canonical fields.
+  isPrimary Boolean @default(false)
+
+  firstSeenAt    DateTime  @default(now())
+  lastSeenAt     DateTime  @default(now())
+  lastVerifiedAt DateTime  @default(now())
+  /// Set when this source stopped listing the job, even if others still do.
+  disappearedAt  DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([sourceId, externalId])
+  @@index([opportunityId])
+  @@index([sourceId, lastSeenAt])
+}
+
+/* -------------------------------------------------------------------------- */
+/*                            Sync runs & diagnostics                         */
+/* -------------------------------------------------------------------------- */
+
+model SyncRun {
+  id String @id @default(cuid())
+
+  sourceId String
+  source   Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  status      SyncStatus @default(RUNNING)
+  startedAt   DateTime   @default(now())
+  finishedAt  DateTime?
+  durationMs  Int?
+
+  boardsAttempted Int @default(0)
+  boardsSucceeded Int @default(0)
+
+  itemsFetched   Int @default(0)
+  itemsRejected  Int @default(0)
+  itemsCreated   Int @default(0)
+  itemsUpdated   Int @default(0)
+  itemsUnchanged Int @default(0)
+  itemsClosed    Int @default(0)
+  itemsReopened  Int @default(0)
+  duplicatesMerged Int @default(0)
+
+  /// Non-fatal problems: a board that 404'd, a listing that failed validation.
+  warnings String[]
+  error    String?
+
+  logs SyncLogEntry[]
+
+  @@index([sourceId, startedAt])
+  @@index([status])
+}
+
+model SyncLogEntry {
+  id String @id @default(cuid())
+
+  syncRunId String
+  syncRun   SyncRun @relation(fields: [syncRunId], references: [id], onDelete: Cascade)
+
+  level   String
+  message String
+  /// Board identifier, external id, HTTP status — whatever aids debugging.
+  context Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([syncRunId, createdAt])
+}
+
+/* -------------------------------------------------------------------------- */
+/*                              Product surface                               */
+/* -------------------------------------------------------------------------- */
+
+model User {
+  id    String @id @default(cuid())
+  email String @unique
+  name  String
+
+  headline String?
+  bio      String? @db.Text
+  location String?
+  college  String?
+  gradYear Int?
+  degree   String?
+  branch   String?
+  skills   String[]
+
+  preferredTypes OpportunityType[]
+  preferredModes WorkMode[]
+  minStipend     Int               @default(0)
+
+  links                Json?
+  notificationSettings Json?
+
+  saved         SavedOpportunity[]
+  applications  Application[]
+  notifications Notification[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model SavedOpportunity {
+  id String @id @default(cuid())
+
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  opportunityId String
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, opportunityId])
+  @@index([userId])
+}
+
+model Application {
+  id String @id @default(cuid())
+
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  opportunityId String
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  stage ApplicationStage @default(INTERESTED)
+  note  String           @default("")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, opportunityId])
+  @@index([userId, stage])
+}
+
+model Notification {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  kind  String
+  title String
+  body  String
+  href  String?
+  read  Boolean @default(false)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, read])
+}
+
+/* -------------------------------------------------------------------------- */
+/*                            Job intelligence layer                          */
+/* -------------------------------------------------------------------------- */
+
+/// Canonical skill taxonomy. Seeded from src/server/intelligence/taxonomy.
+model Skill {
+  id       String   @id
+  name     String
+  category String
+  aliases  String[]
+
+  jobSkills JobSkill[]
+
+  @@index([category])
+}
+
+/// Structured intelligence derived from one listing's description.
+///
+/// Scalars are duplicated here (rather than living only in ExtractedField) so
+/// they can be indexed and filtered on. ExtractedField holds the evidence for
+/// each one, which is what makes a value auditable.
+model JobIntelligence {
+  id String @id @default(cuid())
+
+  opportunityId String      @unique
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  /// Bumped when extraction logic changes; drives reprocessing.
+  extractionVersion Int
+  status            ExtractionStatus @default(PENDING)
+
+  /// The untouched description the extraction ran against.
+  sourceDescription String? @db.Text
+  /// Lets an unchanged description skip re-extraction.
+  descriptionHash   String?
+
+  /* --- eligibility. Null means the employer did not state it. --- */
+  gradBatches        Int[]
+  minCgpa            Float?
+  maxBacklogs        Int?
+  degrees            String[]
+  branches           String[]
+  minExperienceYears Int?
+  maxExperienceYears Int?
+
+  /* --- role shape --- */
+  responsibilities  String[]
+  qualifications    String[]
+  requiredDocuments String[]
+  employmentType    String?
+  workMode          WorkMode?
+  location          String?
+  durationMonths    Float?
+  deadline          DateTime?
+
+  /* --- compensation. rawText is the truth; the INR figures are estimates. --- */
+  compensationKind    CompensationKind @default(UNDISCLOSED)
+  compensationRaw     String?
+  currency            String?
+  salaryPeriod        String?
+  salaryMin           Int?
+  salaryMax           Int?
+  monthlyInrMin       Int?
+  monthlyInrMax       Int?
+  conversionRate      Float?
+  conversionRateDate  String?
+  isApproximate       Boolean          @default(false)
+
+  /// Always the source's own URL.
+  applicationUrl String
+
+  /// Fields looked for and not found.
+  unknownFields     String[]
+  overallConfidence Float    @default(0)
+  warnings          String[]
+  /// Which extractors ran: "rules", "llm".
+  pipeline          String[]
+
+  extractedAt DateTime @default(now())
+
+  fields ExtractedField[]
+  skills JobSkill[]
+  review ExtractionReview?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([extractionVersion])
+  @@index([monthlyInrMin])
+  @@index([monthlyInrMax])
+  @@index([deadline])
+  @@index([compensationKind])
+  @@index([status, extractionVersion])
+  @@index([overallConfidence])
+}
+
+/// Evidence for one extracted field.
+///
+/// This is what makes the layer auditable: `snippet` is the employer's own
+/// words, and `assertion` records whether they said it or we inferred it.
+model ExtractedField {
+  id String @id @default(cuid())
+
+  jobIntelligenceId String
+  jobIntelligence   JobIntelligence @relation(fields: [jobIntelligenceId], references: [id], onDelete: Cascade)
+
+  /// e.g. "gradBatches", "minCgpa", "deadline".
+  fieldKey String
+  /// The extracted value, shape depending on the field.
+  value    Json?
+
+  /// Verbatim quote from the description. Null for source-field values.
+  snippet    String? @db.Text
+  charOffset Int?
+
+  confidence Float
+  method     ExtractionMethod
+  /// "explicit" (employer stated it) or "inferred" (we derived it).
+  assertion  String
+  note       String?
+
+  createdAt DateTime @default(now())
+
+  @@unique([jobIntelligenceId, fieldKey])
+  @@index([fieldKey])
+  @@index([assertion])
+}
+
+/// A skill attached to a listing, with the bucket it belongs in.
+model JobSkill {
+  id String @id @default(cuid())
+
+  jobIntelligenceId String
+  jobIntelligence   JobIntelligence @relation(fields: [jobIntelligenceId], references: [id], onDelete: Cascade)
+
+  skillId String
+  skill   Skill  @relation(fields: [skillId], references: [id])
+
+  requirement SkillRequirement
+  /// The alias actually found, e.g. "JS" for JavaScript.
+  matchedTerm String?
+  snippet     String?          @db.Text
+  confidence  Float
+  method      ExtractionMethod
+
+  @@unique([jobIntelligenceId, skillId])
+  @@index([skillId, requirement])
+  @@index([requirement])
+}
+
+/// Low-confidence extractions awaiting a human look.
+model ExtractionReview {
+  id String @id @default(cuid())
+
+  jobIntelligenceId String          @unique
+  jobIntelligence   JobIntelligence @relation(fields: [jobIntelligenceId], references: [id], onDelete: Cascade)
+
+  opportunityId String
+  reason        String
+  confidence    Float
+
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+  resolvedBy String?
+
+  @@index([resolvedAt, confidence])
+}
+
+/// Bookkeeping for a batch extraction or reprocessing run.
+model ExtractionRun {
+  id String @id @default(cuid())
+
+  /// "ingestion", "reprocess", "manual".
+  trigger           String
+  extractionVersion Int
+
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  durationMs Int?
+
+  processed       Int @default(0)
+  extracted       Int @default(0)
+  skipped         Int @default(0)
+  failed          Int @default(0)
+  queuedForReview Int @default(0)
+  llmAssisted     Int @default(0)
+
+  warnings String[]
+  error    String?
+
+  @@index([startedAt])
+  @@index([trigger])
+}
+
+/// Append-only record of every extraction attempt for one job.
+///
+/// `JobIntelligence` holds the current state; this holds how it got there.
+/// Kept separate so re-extraction can replace the current row without
+/// destroying the audit trail of what previous versions concluded.
+model ExtractionHistory {
+  id String @id @default(cuid())
+
+  opportunityId String
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  extractionVersion Int
+  status            ExtractionStatus
+  /// Hash of the description this attempt ran against.
+  descriptionHash   String?
+  overallConfidence Float            @default(0)
+
+  /// "extracted", "skipped-unchanged", "failed".
+  outcome String
+  /// Which extractors ran.
+  pipeline String[]
+  /// Fields the LLM contributed, if any.
+  llmFilled String[]
+  /// Fields that were populated by this attempt.
+  populatedFields String[]
+  /// Why it was re-run: "new", "description-changed", "version-bump", "forced".
+  trigger String
+
+  error    String?
+  warnings String[]
+
+  durationMs Int?
+  createdAt  DateTime @default(now())
+
+  @@index([opportunityId, createdAt])
+  @@index([extractionVersion])
+  @@index([status])
+}

@@ -1,0 +1,216 @@
+import type { DedupeCandidate } from "@/server/ingestion/dedupe";
+import type { NormalizedJob } from "@/server/ingestion/normalize";
+
+/**
+ * The persistence port the pipeline writes through.
+ *
+ * Two implementations exist: an in-memory store (default, used by tests and
+ * by `npm run ingest` without a database) and a Prisma store. The pipeline
+ * never imports Prisma directly, so the whole engine is testable without
+ * Postgres.
+ */
+
+export type JobLifecycle =
+  | "NEW"
+  | "ACTIVE"
+  | "CLOSED"
+  | "EXPIRED"
+  | "REOPENED";
+
+export type SourceHealth = "HEALTHY" | "DEGRADED" | "FAILING" | "UNKNOWN";
+
+export type SyncStatus = "RUNNING" | "SUCCESS" | "PARTIAL" | "FAILED";
+
+export interface StoredOpportunity {
+  id: string;
+  slug: string;
+  title: string;
+  companyId: string;
+  companySlug: string;
+  companyName: string;
+  type: string;
+  location: string | null;
+  applicationUrl: string;
+  lifecycle: JobLifecycle;
+  contentHash: string | null;
+  deadline: string | null;
+  lastSeenAt: string;
+  lastVerifiedAt: string;
+  closedAt: string | null;
+  reopenedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredSourceRef {
+  id: string;
+  opportunityId: string;
+  sourceId: string;
+  externalId: string;
+  externalUrl: string;
+  isPrimary: boolean;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  lastVerifiedAt: string;
+  disappearedAt: string | null;
+}
+
+export interface SourceBoardRecord {
+  id: string;
+  sourceId: string;
+  boardIdentifier: string;
+  companyName?: string;
+  enabled: boolean;
+  consecutiveFailures: number;
+  lastError?: string | null;
+  lastSuccessfulSyncAt?: string | null;
+  lastJobCount: number;
+}
+
+export interface SourceRecord {
+  id: string;
+  label: string;
+  kind: string;
+  enabled: boolean;
+  syncIntervalMinutes: number;
+  minRequestIntervalMs: number;
+  maxItemsPerRun: number;
+  health: SourceHealth;
+  consecutiveFailures: number;
+  lastSyncStartedAt?: string | null;
+  lastSuccessfulSyncAt?: string | null;
+  lastFailureAt?: string | null;
+  lastError?: string | null;
+  accessRequirement?: string | null;
+  complianceNote?: string | null;
+}
+
+export interface SyncRunRecord {
+  id: string;
+  sourceId: string;
+  status: SyncStatus;
+  startedAt: string;
+  finishedAt?: string | null;
+  durationMs?: number | null;
+  boardsAttempted: number;
+  boardsSucceeded: number;
+  itemsFetched: number;
+  itemsRejected: number;
+  itemsCreated: number;
+  itemsUpdated: number;
+  itemsUnchanged: number;
+  itemsClosed: number;
+  itemsReopened: number;
+  duplicatesMerged: number;
+  warnings: string[];
+  error?: string | null;
+}
+
+export interface UpsertResult {
+  opportunityId: string;
+  outcome: "created" | "updated" | "unchanged" | "reopened";
+  mergedInto?: string;
+}
+
+export interface DiscoveredCompanyInput {
+  name: string;
+  domain?: string;
+  careersUrl: string;
+  detectedAts?: string;
+  detectedBoardId?: string;
+  confidence: number;
+  discoveredVia: string;
+  evidence?: unknown;
+}
+
+export interface IngestionStore {
+  /* --- registry --- */
+  listSources(): Promise<SourceRecord[]>;
+  getSource(sourceId: string): Promise<SourceRecord | null>;
+  upsertSource(record: SourceRecord): Promise<void>;
+  updateSourceHealth(
+    sourceId: string,
+    patch: Partial<
+      Pick<
+        SourceRecord,
+        | "health"
+        | "consecutiveFailures"
+        | "lastSyncStartedAt"
+        | "lastSuccessfulSyncAt"
+        | "lastFailureAt"
+        | "lastError"
+        | "enabled"
+      >
+    >,
+  ): Promise<void>;
+
+  listBoards(sourceId: string): Promise<SourceBoardRecord[]>;
+  addBoard(
+    board: Omit<SourceBoardRecord, "id" | "consecutiveFailures" | "lastJobCount">,
+  ): Promise<SourceBoardRecord>;
+  updateBoard(
+    boardId: string,
+    patch: Partial<SourceBoardRecord>,
+  ): Promise<void>;
+
+  /* --- dedup --- */
+  /** Candidates to match against. Scoped to a company when known. */
+  getDedupeCandidates(companySlugs: string[]): Promise<DedupeCandidate[]>;
+  /** Existing canonical id for a (source, externalId) pair. */
+  findBySourceExternalId(
+    sourceId: string,
+    externalId: string,
+  ): Promise<string | null>;
+
+  /* --- write --- */
+  upsertJob(input: {
+    job: NormalizedJob;
+    sourceId: string;
+    /** Set when dedup matched an existing canonical opportunity. */
+    mergeInto?: string;
+    now: string;
+  }): Promise<UpsertResult>;
+
+  /**
+   * Marks listings from this source that were not seen in this run.
+   * Returns how many transitioned to CLOSED.
+   */
+  closeMissing(input: {
+    sourceId: string;
+    seenExternalIds: string[];
+    now: string;
+  }): Promise<number>;
+
+  /** Moves past-deadline listings to EXPIRED. Returns how many. */
+  expirePastDeadline(now: string): Promise<number>;
+
+  /* --- runs --- */
+  startSyncRun(sourceId: string, now: string): Promise<SyncRunRecord>;
+  finishSyncRun(
+    runId: string,
+    patch: Partial<SyncRunRecord> & { status: SyncStatus },
+  ): Promise<void>;
+  listSyncRuns(limit?: number): Promise<SyncRunRecord[]>;
+  log(
+    runId: string,
+    level: "debug" | "info" | "warn" | "error",
+    message: string,
+    context?: Record<string, unknown>,
+  ): Promise<void>;
+
+  /* --- discovery --- */
+  recordDiscoveredCompany(input: DiscoveredCompanyInput): Promise<void>;
+  listDiscoveredCompanies(limit?: number): Promise<
+    (DiscoveredCompanyInput & { id: string; promotedAt: string | null })[]
+  >;
+  promoteDiscoveredCompany(id: string): Promise<SourceBoardRecord | null>;
+
+  /* --- reads for the dashboard --- */
+  countOpportunities(): Promise<{
+    total: number;
+    byLifecycle: Record<string, number>;
+    bySource: Record<string, number>;
+    multiSource: number;
+  }>;
+  listOpportunities(limit?: number): Promise<StoredOpportunity[]>;
+}

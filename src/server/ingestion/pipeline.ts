@@ -1,0 +1,410 @@
+import { buildIndex, findDuplicate, indexJob } from "@/server/ingestion/dedupe";
+import { createHttpClient } from "@/server/ingestion/http";
+import { normalizeBatch, type NormalizedJob } from "@/server/ingestion/normalize";
+import { requireConnector } from "@/server/ingestion/registry";
+import type { IngestionStore, SyncRunRecord, SyncStatus } from "@/server/ingestion/store/types";
+import {
+  BoardNotFoundError,
+  ConnectorNotImplementedError,
+  type ConnectorLogger,
+} from "@/server/ingestion/types";
+
+/**
+ * Runs one source end to end:
+ *
+ *   boards → fetch → normalise → validate → dedupe → upsert → lifecycle
+ *
+ * Failure policy: a single board failing degrades the run to PARTIAL rather
+ * than failing it, because one dead board should not stop the other forty.
+ * A run only FAILs when every board failed, or the connector itself is
+ * unusable.
+ *
+ * Crucially, `closeMissing` only runs when at least one board succeeded.
+ * Otherwise a transient network outage would look like "every job vanished"
+ * and close the entire catalog.
+ */
+
+export interface SyncOptions {
+  sourceId: string;
+  store: IngestionStore;
+  /** Restrict the run to specific boards. */
+  boardIdentifiers?: string[];
+  /** Override the per-board item cap. */
+  limitPerBoard?: number;
+  /** Injected in tests. */
+  now?: () => string;
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+  onLog?: (level: string, message: string, context?: unknown) => void;
+}
+
+export interface SyncResult {
+  runId: string;
+  sourceId: string;
+  status: SyncStatus;
+  boardsAttempted: number;
+  boardsSucceeded: number;
+  itemsFetched: number;
+  itemsRejected: number;
+  itemsCreated: number;
+  itemsUpdated: number;
+  itemsUnchanged: number;
+  itemsClosed: number;
+  itemsReopened: number;
+  duplicatesMerged: number;
+  warnings: string[];
+  error?: string;
+  durationMs: number;
+}
+
+const HEALTH_DEGRADED_AFTER = 1;
+const HEALTH_FAILING_AFTER = 3;
+
+export async function runSync(options: SyncOptions): Promise<SyncResult> {
+  const {
+    sourceId,
+    store,
+    boardIdentifiers,
+    limitPerBoard,
+    now = () => new Date().toISOString(),
+    fetchImpl,
+    signal,
+    onLog,
+  } = options;
+
+  const startedAt = now();
+  const startMs = Date.now();
+
+  const connector = requireConnector(sourceId);
+  const sourceRecord = await store.getSource(sourceId);
+  const run = await store.startSyncRun(sourceId, startedAt);
+
+  const warnings: string[] = [];
+  const logger = makeLogger(store, run.id, onLog);
+
+  const totals = {
+    boardsAttempted: 0,
+    boardsSucceeded: 0,
+    itemsFetched: 0,
+    itemsRejected: 0,
+    itemsCreated: 0,
+    itemsUpdated: 0,
+    itemsUnchanged: 0,
+    itemsClosed: 0,
+    itemsReopened: 0,
+    duplicatesMerged: 0,
+  };
+
+  await store.updateSourceHealth(sourceId, { lastSyncStartedAt: startedAt });
+
+  // A placeholder connector fails immediately and loudly.
+  if (connector.meta.kind === "PLACEHOLDER") {
+    const message =
+      connector.meta.accessRequirement ?? "Connector not implemented.";
+    await logger.error("Source is not implemented", { sourceId });
+    return finish({
+      status: "FAILED",
+      error: `${sourceId} has no working connector: ${message}`,
+    });
+  }
+
+  const enabledBoards = (await store.listBoards(sourceId)).filter(
+    (b) => b.enabled,
+  );
+
+  const boards = boardIdentifiers
+    ? enabledBoards.filter((b) =>
+        boardIdentifiers.includes(b.boardIdentifier),
+      )
+    : enabledBoards;
+
+  /**
+   * Whether this run looked at every enabled board for the source.
+   *
+   * `closeMissing` is scoped to the source, not the board, so a partial run
+   * would mark every *unvisited* board's jobs as disappeared. Syncing one
+   * Greenhouse board would close every other Greenhouse board's listings.
+   */
+  const isFullSourceSync = boards.length === enabledBoards.length;
+
+  if (boards.length === 0) {
+    await logger.warn("No enabled boards registered for source", { sourceId });
+    return finish({ status: "SUCCESS" });
+  }
+
+  const http = createHttpClient({
+    minIntervalMs:
+      sourceRecord?.minRequestIntervalMs ?? connector.meta.minRequestIntervalMs,
+    fetchImpl,
+    onRetry: ({ url, attempt, delayMs, reason }) => {
+      void logger.warn("Retrying request", { url, attempt, delayMs, reason });
+    },
+  });
+
+  const perBoardLimit = limitPerBoard ?? sourceRecord?.maxItemsPerRun ?? 2000;
+
+  const seenExternalIds: string[] = [];
+  const allNormalized: NormalizedJob[] = [];
+
+  for (const board of boards) {
+    if (signal?.aborted) break;
+    totals.boardsAttempted++;
+
+    try {
+      const result = await connector.fetchJobs({
+        board: {
+          boardIdentifier: board.boardIdentifier,
+          companyName: board.companyName,
+        },
+        http,
+        logger,
+        limit: perBoardLimit,
+        signal,
+      });
+
+      warnings.push(...result.warnings);
+      totals.itemsFetched += result.jobs.length;
+
+      const { jobs, rejected } = normalizeBatch(result.jobs, {
+        defaultType: connector.meta.defaultOpportunityType,
+      });
+      totals.itemsRejected += rejected.length;
+
+      for (const r of rejected) {
+        warnings.push(
+          `Rejected ${board.boardIdentifier}/${r.externalId}: ${r.reason}`,
+        );
+      }
+
+      // Record what this source actually reported, for lifecycle below.
+      for (const job of result.jobs) seenExternalIds.push(job.externalId);
+      allNormalized.push(...jobs);
+
+      totals.boardsSucceeded++;
+      await store.updateBoard(board.id, {
+        lastSuccessfulSyncAt: now(),
+        lastJobCount: jobs.length,
+        consecutiveFailures: 0,
+        lastError: null,
+      });
+    } catch (error) {
+      const message = describeError(error);
+
+      // A board that no longer exists is a configuration problem, not a
+      // transient failure — disable it rather than retrying it forever.
+      if (error instanceof BoardNotFoundError) {
+        await store.updateBoard(board.id, {
+          enabled: false,
+          lastError: `Board not found; disabled. ${message}`,
+          consecutiveFailures: board.consecutiveFailures + 1,
+        });
+        warnings.push(
+          `Board ${board.boardIdentifier} no longer exists and was disabled`,
+        );
+      } else {
+        await store.updateBoard(board.id, {
+          lastError: message,
+          consecutiveFailures: board.consecutiveFailures + 1,
+        });
+        warnings.push(`Board ${board.boardIdentifier} failed: ${message}`);
+      }
+
+      await logger.error("Board fetch failed", {
+        board: board.boardIdentifier,
+        error: message,
+      });
+
+      if (error instanceof ConnectorNotImplementedError) {
+        return finish({ status: "FAILED", error: message });
+      }
+    }
+  }
+
+  /* ----------------------------- persist ------------------------------- */
+
+  if (allNormalized.length > 0) {
+    const companySlugs = [...new Set(allNormalized.map((j) => j.companySlug))];
+    const candidates = await store.getDedupeCandidates(companySlugs);
+    const index = buildIndex(candidates);
+
+    for (const job of allNormalized) {
+      const existingId = await store.findBySourceExternalId(
+        sourceId,
+        job.externalId,
+      );
+      const match = findDuplicate(job, index, existingId ?? undefined);
+
+      const result = await store.upsertJob({
+        job,
+        sourceId,
+        mergeInto: match?.opportunityId,
+        now: now(),
+      });
+
+      switch (result.outcome) {
+        case "created":
+          totals.itemsCreated++;
+          break;
+        case "updated":
+          totals.itemsUpdated++;
+          break;
+        case "unchanged":
+          totals.itemsUnchanged++;
+          break;
+        case "reopened":
+          totals.itemsReopened++;
+          break;
+      }
+
+      // A match from anything other than the same source+id means two
+      // sources described one job.
+      if (match && match.reason !== "external-id") {
+        totals.duplicatesMerged++;
+        await logger.debug("Merged duplicate", {
+          reason: match.reason,
+          confidence: match.confidence,
+          title: job.title,
+        });
+      }
+
+      indexJob(index, job, result.opportunityId);
+    }
+  }
+
+  /* ---------------------------- lifecycle ------------------------------ */
+
+  /*
+   * "Missing means closed" is only safe with a complete, successful picture
+   * of the whole source. `closeMissing` matches on sourceId, so any board we
+   * did not successfully read would have its listings closed by omission.
+   *
+   * Two ways that goes wrong, both guarded here:
+   *   - a partial board selection (syncing one board of a source)
+   *   - a board that failed mid-run
+   *
+   * Erring towards a stale open listing beats mass false closures.
+   */
+  const completePicture =
+    totals.boardsAttempted > 0 &&
+    totals.boardsSucceeded === totals.boardsAttempted &&
+    isFullSourceSync;
+
+  if (completePicture) {
+    totals.itemsClosed = await store.closeMissing({
+      sourceId,
+      seenExternalIds,
+      now: now(),
+    });
+  } else if (totals.boardsAttempted > 0) {
+    const reason = !isFullSourceSync
+      ? `only ${boards.length} of ${enabledBoards.length} boards were in scope`
+      : "not every board succeeded";
+
+    warnings.push(
+      `Skipped close-missing: ${reason}, so listings from boards this run did not read cannot be judged missing`,
+    );
+  }
+
+  const status: SyncStatus =
+    totals.boardsAttempted === 0
+      ? "SUCCESS"
+      : totals.boardsSucceeded === 0
+        ? "FAILED"
+        : totals.boardsSucceeded < totals.boardsAttempted
+          ? "PARTIAL"
+          : "SUCCESS";
+
+  return finish({ status });
+
+  /* ------------------------------ helpers ------------------------------ */
+
+  async function finish(outcome: {
+    status: SyncStatus;
+    error?: string;
+  }): Promise<SyncResult> {
+    const finishedAt = now();
+    const durationMs = Date.now() - startMs;
+
+    await store.finishSyncRun(run.id, {
+      ...totals,
+      status: outcome.status,
+      finishedAt,
+      durationMs,
+      warnings,
+      error: outcome.error ?? null,
+    });
+
+    const failed = outcome.status === "FAILED";
+    const previousFailures = sourceRecord?.consecutiveFailures ?? 0;
+    const consecutiveFailures = failed ? previousFailures + 1 : 0;
+
+    await store.updateSourceHealth(sourceId, {
+      consecutiveFailures,
+      health: deriveHealth(outcome.status, consecutiveFailures),
+      ...(failed
+        ? { lastFailureAt: finishedAt, lastError: outcome.error ?? "Sync failed" }
+        : { lastSuccessfulSyncAt: finishedAt, lastError: null }),
+    });
+
+    return {
+      runId: run.id,
+      sourceId,
+      status: outcome.status,
+      ...totals,
+      warnings,
+      error: outcome.error,
+      durationMs,
+    };
+  }
+}
+
+export function deriveHealth(
+  status: SyncStatus,
+  consecutiveFailures: number,
+): "HEALTHY" | "DEGRADED" | "FAILING" | "UNKNOWN" {
+  if (consecutiveFailures >= HEALTH_FAILING_AFTER) return "FAILING";
+  if (consecutiveFailures >= HEALTH_DEGRADED_AFTER) return "DEGRADED";
+  if (status === "PARTIAL") return "DEGRADED";
+  if (status === "SUCCESS") return "HEALTHY";
+  return "UNKNOWN";
+}
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) return `${error.name}: ${error.message}`;
+  return String(error);
+}
+
+function makeLogger(
+  store: IngestionStore,
+  runId: string,
+  onLog?: (level: string, message: string, context?: unknown) => void,
+): ConnectorLogger & {
+  debug: (m: string, c?: Record<string, unknown>) => Promise<void>;
+  info: (m: string, c?: Record<string, unknown>) => Promise<void>;
+  warn: (m: string, c?: Record<string, unknown>) => Promise<void>;
+  error: (m: string, c?: Record<string, unknown>) => Promise<void>;
+} {
+  const write =
+    (level: "debug" | "info" | "warn" | "error") =>
+    async (message: string, context?: Record<string, unknown>) => {
+      onLog?.(level, message, context);
+      await store.log(runId, level, message, context);
+    };
+
+  return {
+    debug: write("debug"),
+    info: write("info"),
+    warn: write("warn"),
+    error: write("error"),
+  };
+}
+
+/** Expire anything whose stated deadline has passed. Run on a schedule. */
+export async function runExpiry(
+  store: IngestionStore,
+  now = new Date().toISOString(),
+): Promise<number> {
+  return store.expirePastDeadline(now);
+}
+
+export type { SyncRunRecord };

@@ -1,0 +1,263 @@
+/**
+ * Ingestion CLI.
+ *
+ *   npm run ingest -- --source greenhouse --board vercel
+ *   npm run ingest -- --source lever --board leverdemo --limit 20
+ *   npm run ingest -- --all                     # every seeded demo board
+ *   npm run ingest -- --discover <careers-url>  # detect a company's ATS
+ *   npm run ingest -- --list                    # registry + health
+ *
+ * Writes to the in-memory store by default, which makes this safe to run
+ * against live APIs without a database. Set INGESTION_STORE=prisma and
+ * DATABASE_URL to persist.
+ */
+import "dotenv/config";
+
+import { SOURCE_CATALOG } from "../src/lib/sources/catalog";
+import { detectAts } from "../src/server/ingestion/discovery/ats-detect";
+import { createHttpClient } from "../src/server/ingestion/http";
+import { runExpiry, runSync } from "../src/server/ingestion/pipeline";
+import { getConnector } from "../src/server/ingestion/registry";
+import { createStore } from "../src/server/ingestion/store";
+import type { IngestionStore } from "../src/server/ingestion/store/types";
+
+interface Args {
+  source?: string;
+  board?: string;
+  limit?: number;
+  all?: boolean;
+  list?: boolean;
+  discover?: string;
+  expire?: boolean;
+  json?: boolean;
+}
+
+function parseArgs(argv: string[]): Args {
+  const args: Args = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const next = () => argv[++i];
+    switch (arg) {
+      case "--source":
+      case "-s":
+        args.source = next();
+        break;
+      case "--board":
+      case "-b":
+        args.board = next();
+        break;
+      case "--limit":
+      case "-n":
+        args.limit = Number(next());
+        break;
+      case "--all":
+        args.all = true;
+        break;
+      case "--list":
+        args.list = true;
+        break;
+      case "--discover":
+        args.discover = next();
+        break;
+      case "--expire":
+        args.expire = true;
+        break;
+      case "--json":
+        args.json = true;
+        break;
+    }
+  }
+  return args;
+}
+
+/**
+ * Boards used when `--all` runs without a configured registry.
+ *
+ * These are real, public ATS boards, included only so the engine can be
+ * demonstrated end to end. They are NOT product content — nothing seeds the
+ * user-facing catalog from here.
+ */
+const DEMO_BOARDS: { sourceId: string; board: string }[] = [
+  { sourceId: "greenhouse", board: "vercel" },
+  { sourceId: "lever", board: "leverdemo" },
+  { sourceId: "ashby", board: "ramp" },
+  { sourceId: "workable", board: "moneyfarm" },
+  { sourceId: "recruitee", board: "jobtome" },
+];
+
+async function listRegistry(store: IngestionStore) {
+  const sources = await store.listSources();
+  const width = Math.max(...sources.map((s) => s.id.length)) + 2;
+
+  console.log("\nSource registry\n");
+  for (const group of ["ats", "platform", "discovery", "restricted"] as const) {
+    const inGroup = SOURCE_CATALOG.filter((s) => s.group === group);
+    if (inGroup.length === 0) continue;
+
+    console.log(`  ${group.toUpperCase()}`);
+    for (const meta of inGroup) {
+      const record = sources.find((s) => s.id === meta.id);
+      const boards = await store.listBoards(meta.id);
+      const status =
+        meta.kind === "PLACEHOLDER"
+          ? "not implemented"
+          : `${record?.health ?? "UNKNOWN"}, ${boards.length} board(s)`;
+      console.log(
+        `    ${meta.id.padEnd(width)} ${meta.kind.padEnd(18)} ${status}`,
+      );
+      if (meta.accessRequirement) {
+        console.log(`    ${" ".repeat(width)} needs: ${meta.accessRequirement}`);
+      }
+    }
+    console.log("");
+  }
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const store = await createStore();
+
+  if (args.list) {
+    await listRegistry(store);
+    return;
+  }
+
+  if (args.discover) {
+    const http = createHttpClient({ minIntervalMs: 500 });
+    console.log(`\nDetecting ATS for ${args.discover}\n`);
+
+    const detection = await detectAts(
+      args.discover,
+      http,
+      async (sourceId, boardId) => {
+        const connector = getConnector(sourceId);
+        if (!connector?.probeBoard) return { ok: false };
+        return connector.probeBoard(boardId, http);
+      },
+    );
+
+    if (!detection) {
+      console.log("  No ATS detected.");
+      console.log(
+        "  The page may use an ATS this detector does not cover, or render its board client-side.",
+      );
+      return;
+    }
+
+    console.log(`  ATS        : ${detection.sourceId}`);
+    console.log(`  Board      : ${detection.boardIdentifier}`);
+    console.log(`  Confidence : ${detection.confidence.toFixed(2)}`);
+    console.log(`  Verified   : ${detection.verified ?? "not probed"}`);
+    if (detection.jobCount !== undefined) {
+      console.log(`  Jobs       : ${detection.jobCount}`);
+    }
+    console.log(`  Evidence   : ${detection.evidence}`);
+
+    if (detection.verified) {
+      await store.recordDiscoveredCompany({
+        name: detection.boardIdentifier,
+        careersUrl: args.discover,
+        detectedAts: detection.sourceId,
+        detectedBoardId: detection.boardIdentifier,
+        confidence: detection.confidence,
+        discoveredVia: "manual",
+        evidence: detection.evidence,
+      });
+      console.log("\n  Recorded as a discovered company lead.");
+    }
+    return;
+  }
+
+  if (args.expire) {
+    const expired = await runExpiry(store);
+    console.log(`Expired ${expired} listing(s) past their stated deadline.`);
+    return;
+  }
+
+  const targets = args.all
+    ? DEMO_BOARDS
+    : args.source && args.board
+      ? [{ sourceId: args.source, board: args.board }]
+      : [];
+
+  if (targets.length === 0) {
+    console.error(
+      "Specify --source <id> --board <identifier>, or --all, or --list, or --discover <url>.",
+    );
+    process.exit(1);
+  }
+
+  const results = [];
+
+  for (const target of targets) {
+    const connector = getConnector(target.sourceId);
+    if (!connector) {
+      console.error(`Unknown source: ${target.sourceId}`);
+      continue;
+    }
+
+    const validation = connector.validateBoard(target.board);
+    if (!validation.ok) {
+      console.error(`Invalid board "${target.board}": ${validation.reason}`);
+      continue;
+    }
+
+    await store.addBoard({
+      sourceId: target.sourceId,
+      boardIdentifier: target.board,
+      enabled: true,
+    });
+
+    process.stdout.write(
+      `\n${target.sourceId}/${target.board} ... `,
+    );
+
+    const result = await runSync({
+      sourceId: target.sourceId,
+      store,
+      boardIdentifiers: [target.board],
+      limitPerBoard: args.limit,
+    });
+
+    results.push(result);
+
+    console.log(
+      `${result.status} — fetched ${result.itemsFetched}, created ${result.itemsCreated}, updated ${result.itemsUpdated}, unchanged ${result.itemsUnchanged}, rejected ${result.itemsRejected}, merged ${result.duplicatesMerged} (${result.durationMs}ms)`,
+    );
+
+    for (const warning of result.warnings.slice(0, 5)) {
+      console.log(`    warn: ${warning}`);
+    }
+    if (result.warnings.length > 5) {
+      console.log(`    ... and ${result.warnings.length - 5} more warnings`);
+    }
+    if (result.error) console.log(`    error: ${result.error}`);
+  }
+
+  const counts = await store.countOpportunities();
+  console.log("\nCatalog after run:");
+  console.log(`  total listings   : ${counts.total}`);
+  console.log(`  by lifecycle     : ${JSON.stringify(counts.byLifecycle)}`);
+  console.log(`  by source refs   : ${JSON.stringify(counts.bySource)}`);
+  console.log(`  multi-source     : ${counts.multiSource}`);
+
+  if (args.json) {
+    console.log("\n" + JSON.stringify({ results, counts }, null, 2));
+  }
+
+  const sample = await store.listOpportunities(5);
+  if (sample.length > 0) {
+    console.log("\nSample (first 5):");
+    for (const job of sample) {
+      console.log(
+        `  [${job.type}] ${job.title} — ${job.companyName} — ${job.location ?? "no location"}`,
+      );
+      console.log(`      apply: ${job.applicationUrl}`);
+    }
+  }
+}
+
+main().catch((error) => {
+  console.error("\nIngestion failed:", error);
+  process.exit(1);
+});

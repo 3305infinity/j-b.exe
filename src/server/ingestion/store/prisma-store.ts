@@ -1,0 +1,784 @@
+import "server-only";
+
+import type { Prisma, PrismaClient } from "@prisma/client";
+
+import { SOURCE_CATALOG } from "@/lib/sources/catalog";
+import { getPrisma } from "@/server/db";
+import type { DedupeCandidate } from "@/server/ingestion/dedupe";
+import type { NormalizedJob } from "@/server/ingestion/normalize";
+import type {
+  DiscoveredCompanyInput,
+  IngestionStore,
+  SourceBoardRecord,
+  SourceRecord,
+  StoredOpportunity,
+  SyncRunRecord,
+  SyncStatus,
+  UpsertResult,
+} from "@/server/ingestion/store/types";
+
+/**
+ * Postgres implementation of the persistence port.
+ *
+ * Mirrors MemoryIngestionStore's semantics exactly — same dedup rules, same
+ * lifecycle transitions — so behaviour verified against the memory store
+ * holds here too.
+ */
+export class PrismaIngestionStore implements IngestionStore {
+  private db: PrismaClient;
+
+  constructor(client?: PrismaClient) {
+    this.db = client ?? getPrisma();
+  }
+
+  /** Writes the catalog into the Source table. Safe to re-run. */
+  async seedRegistry(): Promise<void> {
+    for (const meta of SOURCE_CATALOG) {
+      await this.db.source.upsert({
+        where: { id: meta.id },
+        create: {
+          id: meta.id,
+          label: meta.label,
+          kind: meta.kind,
+          enabled: meta.enabledByDefault,
+          syncIntervalMinutes: meta.defaultSyncIntervalMinutes,
+          minRequestIntervalMs: meta.minRequestIntervalMs,
+          accessRequirement: meta.accessRequirement,
+          complianceNote: meta.complianceNote,
+        },
+        // Only metadata is refreshed; operator choices like `enabled` and
+        // sync cadence are left alone.
+        update: {
+          label: meta.label,
+          kind: meta.kind,
+          accessRequirement: meta.accessRequirement,
+          complianceNote: meta.complianceNote,
+        },
+      });
+    }
+  }
+
+  /* ------------------------------ registry ------------------------------ */
+
+  async listSources(): Promise<SourceRecord[]> {
+    const rows = await this.db.source.findMany({ orderBy: { id: "asc" } });
+    return rows.map(toSourceRecord);
+  }
+
+  async getSource(sourceId: string): Promise<SourceRecord | null> {
+    const row = await this.db.source.findUnique({ where: { id: sourceId } });
+    return row ? toSourceRecord(row) : null;
+  }
+
+  async upsertSource(record: SourceRecord): Promise<void> {
+    await this.db.source.upsert({
+      where: { id: record.id },
+      create: {
+        id: record.id,
+        label: record.label,
+        kind: record.kind as never,
+        enabled: record.enabled,
+        syncIntervalMinutes: record.syncIntervalMinutes,
+        minRequestIntervalMs: record.minRequestIntervalMs,
+        maxItemsPerRun: record.maxItemsPerRun,
+        accessRequirement: record.accessRequirement ?? null,
+        complianceNote: record.complianceNote ?? null,
+      },
+      update: {
+        label: record.label,
+        enabled: record.enabled,
+        syncIntervalMinutes: record.syncIntervalMinutes,
+        minRequestIntervalMs: record.minRequestIntervalMs,
+        maxItemsPerRun: record.maxItemsPerRun,
+      },
+    });
+  }
+
+  async updateSourceHealth(
+    sourceId: string,
+    patch: Partial<SourceRecord>,
+  ): Promise<void> {
+    await this.db.source.update({
+      where: { id: sourceId },
+      data: {
+        ...(patch.health !== undefined && { health: patch.health as never }),
+        ...(patch.consecutiveFailures !== undefined && {
+          consecutiveFailures: patch.consecutiveFailures,
+        }),
+        ...(patch.enabled !== undefined && { enabled: patch.enabled }),
+        ...(patch.lastSyncStartedAt !== undefined && {
+          lastSyncStartedAt: toDate(patch.lastSyncStartedAt),
+        }),
+        ...(patch.lastSuccessfulSyncAt !== undefined && {
+          lastSuccessfulSyncAt: toDate(patch.lastSuccessfulSyncAt),
+        }),
+        ...(patch.lastFailureAt !== undefined && {
+          lastFailureAt: toDate(patch.lastFailureAt),
+        }),
+        ...(patch.lastError !== undefined && { lastError: patch.lastError }),
+      },
+    });
+  }
+
+  async listBoards(sourceId: string): Promise<SourceBoardRecord[]> {
+    const rows = await this.db.sourceBoard.findMany({
+      where: { sourceId },
+      include: { company: true },
+    });
+
+    return rows.map((row) => ({
+      id: row.id,
+      sourceId: row.sourceId,
+      boardIdentifier: row.boardIdentifier,
+      companyName: row.company?.name,
+      enabled: row.enabled,
+      consecutiveFailures: row.consecutiveFailures,
+      lastError: row.lastError,
+      lastSuccessfulSyncAt: row.lastSuccessfulSyncAt?.toISOString() ?? null,
+      lastJobCount: row.lastJobCount,
+    }));
+  }
+
+  async addBoard(
+    board: Omit<
+      SourceBoardRecord,
+      "id" | "consecutiveFailures" | "lastJobCount"
+    >,
+  ): Promise<SourceBoardRecord> {
+    const companyId = board.companyName
+      ? (await this.ensureCompany(board.companyName)).id
+      : undefined;
+
+    const row = await this.db.sourceBoard.upsert({
+      where: {
+        sourceId_boardIdentifier: {
+          sourceId: board.sourceId,
+          boardIdentifier: board.boardIdentifier,
+        },
+      },
+      create: {
+        sourceId: board.sourceId,
+        boardIdentifier: board.boardIdentifier,
+        enabled: board.enabled,
+        companyId,
+      },
+      update: { enabled: board.enabled, ...(companyId ? { companyId } : {}) },
+    });
+
+    return {
+      id: row.id,
+      sourceId: row.sourceId,
+      boardIdentifier: row.boardIdentifier,
+      companyName: board.companyName,
+      enabled: row.enabled,
+      consecutiveFailures: row.consecutiveFailures,
+      lastError: row.lastError,
+      lastSuccessfulSyncAt: row.lastSuccessfulSyncAt?.toISOString() ?? null,
+      lastJobCount: row.lastJobCount,
+    };
+  }
+
+  async updateBoard(
+    boardId: string,
+    patch: Partial<SourceBoardRecord>,
+  ): Promise<void> {
+    await this.db.sourceBoard.update({
+      where: { id: boardId },
+      data: {
+        ...(patch.enabled !== undefined && { enabled: patch.enabled }),
+        ...(patch.consecutiveFailures !== undefined && {
+          consecutiveFailures: patch.consecutiveFailures,
+        }),
+        ...(patch.lastError !== undefined && { lastError: patch.lastError }),
+        ...(patch.lastJobCount !== undefined && {
+          lastJobCount: patch.lastJobCount,
+        }),
+        ...(patch.lastSuccessfulSyncAt !== undefined && {
+          lastSuccessfulSyncAt: toDate(patch.lastSuccessfulSyncAt),
+        }),
+      },
+    });
+  }
+
+  /* -------------------------------- dedup ------------------------------- */
+
+  async getDedupeCandidates(
+    companySlugs: string[],
+  ): Promise<DedupeCandidate[]> {
+    const rows = await this.db.opportunity.findMany({
+      where:
+        companySlugs.length > 0
+          ? { company: { slug: { in: companySlugs } } }
+          : undefined,
+      select: {
+        id: true,
+        slug: true,
+        title: true,
+        location: true,
+        applicationUrl: true,
+        company: { select: { slug: true } },
+      },
+      // Bound the working set; dedup is scoped by company anyway.
+      take: 5000,
+    });
+
+    return rows.map((row) => ({
+      opportunityId: row.id,
+      slug: row.slug,
+      companySlug: row.company.slug,
+      title: row.title,
+      location: row.location,
+      applicationUrl: row.applicationUrl,
+    }));
+  }
+
+  async findBySourceExternalId(
+    sourceId: string,
+    externalId: string,
+  ): Promise<string | null> {
+    const row = await this.db.opportunitySource.findUnique({
+      where: { sourceId_externalId: { sourceId, externalId } },
+      select: { opportunityId: true },
+    });
+    return row?.opportunityId ?? null;
+  }
+
+  /* -------------------------------- write ------------------------------- */
+
+  private async ensureCompany(name: string, slug?: string) {
+    const companySlug = slug ?? slugifyCompany(name);
+    return this.db.company.upsert({
+      where: { slug: companySlug },
+      create: { slug: companySlug, name, mark: markFor(name) },
+      update: {},
+    });
+  }
+
+  async upsertJob(input: {
+    job: NormalizedJob;
+    sourceId: string;
+    mergeInto?: string;
+    now: string;
+  }): Promise<UpsertResult> {
+    const { job, sourceId, mergeInto, now } = input;
+    const at = new Date(now);
+
+    const company = await this.ensureCompany(job.companyName, job.companySlug);
+
+    const existing = mergeInto
+      ? await this.db.opportunity.findUnique({ where: { id: mergeInto } })
+      : null;
+
+    if (!existing) {
+      const created = await this.db.opportunity.create({
+        data: {
+          slug: await this.uniqueSlug(job.slug),
+          title: job.title,
+          companyId: company.id,
+          type: job.type as never,
+          roleCategory: job.roleCategory as never,
+          location: job.location,
+          city: job.city,
+          country: job.country,
+          mode: job.mode as never,
+          salaryMin: job.salaryMin,
+          salaryMax: job.salaryMax,
+          salaryCurrency: job.salaryCurrency,
+          salaryPeriod: job.salaryPeriod,
+          salaryRaw: job.salaryRaw,
+          skills: job.skills,
+          deadline: toDate(job.deadline),
+          postedAt: toDate(job.postedAt),
+          experienceLevel: job.experienceLevel as never,
+          gradBatches: job.gradBatches,
+          degrees: job.degrees,
+          branches: job.branches,
+          descriptionHtml: job.descriptionHtml,
+          descriptionText: job.descriptionText,
+          applicationUrl: job.applicationUrl,
+          lifecycle: "NEW",
+          contentHash: job.contentHash,
+          lastSeenAt: at,
+          lastVerifiedAt: at,
+        },
+      });
+
+      await this.writeSourceRef(created.id, job, sourceId, at, true);
+      return { opportunityId: created.id, outcome: "created" };
+    }
+
+    const wasGone =
+      existing.lifecycle === "CLOSED" || existing.lifecycle === "EXPIRED";
+    const changed = existing.contentHash !== job.contentHash;
+
+    /*
+     * Whether this source may rewrite the canonical content.
+     *
+     * The first source to report a job owns its fields. A second source
+     * merging in contributes a reference and its raw payload, but must not
+     * overwrite a description the primary source published — otherwise the
+     * canonical row would flip-flop depending on sync order.
+     */
+    const primaryRef = await this.db.opportunitySource.findFirst({
+      where: { opportunityId: existing.id, isPrimary: true },
+      select: { sourceId: true, externalId: true },
+    });
+
+    const isPrimaryWriter =
+      !primaryRef ||
+      (primaryRef.sourceId === sourceId &&
+        primaryRef.externalId === job.externalId);
+
+    /*
+     * Detecting a content change is useless without persisting it. Without
+     * this block the hash updated but the columns did not, so a listing's
+     * description stayed frozen at whatever it said on first ingest.
+     */
+    const contentUpdate =
+      changed && isPrimaryWriter
+        ? {
+            title: job.title,
+            type: job.type as never,
+            roleCategory: job.roleCategory as never,
+            location: job.location,
+            city: job.city,
+            country: job.country,
+            mode: job.mode as never,
+            salaryMin: job.salaryMin,
+            salaryMax: job.salaryMax,
+            salaryCurrency: job.salaryCurrency,
+            salaryPeriod: job.salaryPeriod,
+            salaryRaw: job.salaryRaw,
+            skills: job.skills,
+            postedAt: toDate(job.postedAt),
+            experienceLevel: job.experienceLevel as never,
+            gradBatches: job.gradBatches,
+            degrees: job.degrees,
+            branches: job.branches,
+            descriptionHtml: job.descriptionHtml,
+            descriptionText: job.descriptionText,
+            applicationUrl: job.applicationUrl,
+            contentHash: job.contentHash,
+          }
+        : {};
+
+    await this.db.opportunity.update({
+      where: { id: existing.id },
+      data: {
+        lifecycle: wasGone ? "REOPENED" : "ACTIVE",
+        lastSeenAt: at,
+        lastVerifiedAt: at,
+        ...(wasGone ? { reopenedAt: at, closedAt: null } : {}),
+        ...contentUpdate,
+        // A deadline is only ever added, never cleared by a source that
+        // happens not to publish one.
+        ...(job.deadline ? { deadline: new Date(job.deadline) } : {}),
+      },
+    });
+
+    await this.writeSourceRef(existing.id, job, sourceId, at, false);
+
+    if (wasGone) return { opportunityId: existing.id, outcome: "reopened" };
+    return {
+      opportunityId: existing.id,
+      outcome: changed ? "updated" : "unchanged",
+      mergedInto: mergeInto,
+    };
+  }
+
+  /** Slugs are unique; collisions get a numeric suffix. */
+  private async uniqueSlug(base: string): Promise<string> {
+    const existing = await this.db.opportunity.findUnique({
+      where: { slug: base },
+      select: { id: true },
+    });
+    if (!existing) return base;
+
+    for (let i = 2; i < 100; i++) {
+      const candidate = `${base}-${i}`.slice(0, 190);
+      const clash = await this.db.opportunity.findUnique({
+        where: { slug: candidate },
+        select: { id: true },
+      });
+      if (!clash) return candidate;
+    }
+    return `${base}-${Date.now()}`.slice(0, 190);
+  }
+
+  private async writeSourceRef(
+    opportunityId: string,
+    job: NormalizedJob,
+    sourceId: string,
+    at: Date,
+    isPrimary: boolean,
+  ): Promise<void> {
+    await this.db.opportunitySource.upsert({
+      where: {
+        sourceId_externalId: { sourceId, externalId: job.externalId },
+      },
+      create: {
+        opportunityId,
+        sourceId,
+        externalId: job.externalId,
+        externalUrl: job.externalUrl,
+        rawPayload: job as unknown as Prisma.InputJsonValue,
+        isPrimary,
+        firstSeenAt: at,
+        lastSeenAt: at,
+        lastVerifiedAt: at,
+      },
+      update: {
+        lastSeenAt: at,
+        lastVerifiedAt: at,
+        disappearedAt: null,
+        externalUrl: job.externalUrl,
+        rawPayload: job as unknown as Prisma.InputJsonValue,
+      },
+    });
+  }
+
+  async closeMissing(input: {
+    sourceId: string;
+    seenExternalIds: string[];
+    now: string;
+  }): Promise<number> {
+    const { sourceId, seenExternalIds, now } = input;
+    const at = new Date(now);
+
+    const stale = await this.db.opportunitySource.findMany({
+      where: {
+        sourceId,
+        disappearedAt: null,
+        externalId: { notIn: seenExternalIds },
+      },
+      select: { id: true, opportunityId: true },
+    });
+
+    if (stale.length === 0) return 0;
+
+    await this.db.opportunitySource.updateMany({
+      where: { id: { in: stale.map((s) => s.id) } },
+      data: { disappearedAt: at },
+    });
+
+    let closed = 0;
+
+    for (const ref of stale) {
+      // Only close the canonical listing once every source has dropped it.
+      const alive = await this.db.opportunitySource.count({
+        where: { opportunityId: ref.opportunityId, disappearedAt: null },
+      });
+      if (alive > 0) continue;
+
+      const result = await this.db.opportunity.updateMany({
+        where: { id: ref.opportunityId, lifecycle: { not: "CLOSED" } },
+        data: { lifecycle: "CLOSED", closedAt: at },
+      });
+      closed += result.count;
+    }
+
+    return closed;
+  }
+
+  async expirePastDeadline(now: string): Promise<number> {
+    const result = await this.db.opportunity.updateMany({
+      where: {
+        deadline: { not: null, lt: new Date(now) },
+        lifecycle: { notIn: ["CLOSED", "EXPIRED"] },
+      },
+      data: { lifecycle: "EXPIRED" },
+    });
+    return result.count;
+  }
+
+  /* --------------------------------- runs -------------------------------- */
+
+  async startSyncRun(sourceId: string, now: string): Promise<SyncRunRecord> {
+    const row = await this.db.syncRun.create({
+      data: { sourceId, status: "RUNNING", startedAt: new Date(now) },
+    });
+    return toSyncRun(row);
+  }
+
+  async finishSyncRun(
+    runId: string,
+    patch: Partial<SyncRunRecord> & { status: SyncStatus },
+  ): Promise<void> {
+    await this.db.syncRun.update({
+      where: { id: runId },
+      data: {
+        status: patch.status as never,
+        finishedAt: toDate(patch.finishedAt) ?? new Date(),
+        durationMs: patch.durationMs ?? null,
+        boardsAttempted: patch.boardsAttempted ?? 0,
+        boardsSucceeded: patch.boardsSucceeded ?? 0,
+        itemsFetched: patch.itemsFetched ?? 0,
+        itemsRejected: patch.itemsRejected ?? 0,
+        itemsCreated: patch.itemsCreated ?? 0,
+        itemsUpdated: patch.itemsUpdated ?? 0,
+        itemsUnchanged: patch.itemsUnchanged ?? 0,
+        itemsClosed: patch.itemsClosed ?? 0,
+        itemsReopened: patch.itemsReopened ?? 0,
+        duplicatesMerged: patch.duplicatesMerged ?? 0,
+        warnings: patch.warnings ?? [],
+        error: patch.error ?? null,
+      },
+    });
+  }
+
+  async listSyncRuns(limit = 50): Promise<SyncRunRecord[]> {
+    const rows = await this.db.syncRun.findMany({
+      orderBy: { startedAt: "desc" },
+      take: limit,
+    });
+    return rows.map(toSyncRun);
+  }
+
+  async log(
+    runId: string,
+    level: string,
+    message: string,
+    context?: Record<string, unknown>,
+  ): Promise<void> {
+    await this.db.syncLogEntry.create({
+      data: {
+        syncRunId: runId,
+        level,
+        message,
+        context: (context ?? undefined) as Prisma.InputJsonValue | undefined,
+      },
+    });
+  }
+
+  /* ------------------------------ discovery ------------------------------ */
+
+  async recordDiscoveredCompany(
+    input: DiscoveredCompanyInput,
+  ): Promise<void> {
+    await this.db.discoveredCompany.upsert({
+      where: { careersUrl: input.careersUrl },
+      create: {
+        name: input.name,
+        domain: input.domain,
+        careersUrl: input.careersUrl,
+        detectedAts: input.detectedAts,
+        detectedBoardId: input.detectedBoardId,
+        confidence: input.confidence,
+        discoveredVia: input.discoveredVia,
+        evidence: (input.evidence ?? undefined) as
+          | Prisma.InputJsonValue
+          | undefined,
+      },
+      update: {
+        confidence: input.confidence,
+        detectedAts: input.detectedAts,
+        detectedBoardId: input.detectedBoardId,
+      },
+    });
+  }
+
+  async listDiscoveredCompanies(limit = 100) {
+    const rows = await this.db.discoveredCompany.findMany({
+      orderBy: { createdAt: "desc" },
+      take: limit,
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      domain: row.domain ?? undefined,
+      careersUrl: row.careersUrl,
+      detectedAts: row.detectedAts ?? undefined,
+      detectedBoardId: row.detectedBoardId ?? undefined,
+      confidence: row.confidence,
+      discoveredVia: row.discoveredVia,
+      evidence: row.evidence,
+      promotedAt: row.promotedAt?.toISOString() ?? null,
+    }));
+  }
+
+  async promoteDiscoveredCompany(
+    id: string,
+  ): Promise<SourceBoardRecord | null> {
+    const lead = await this.db.discoveredCompany.findUnique({ where: { id } });
+    if (!lead?.detectedAts || !lead.detectedBoardId) return null;
+
+    const board = await this.addBoard({
+      sourceId: lead.detectedAts,
+      boardIdentifier: lead.detectedBoardId,
+      companyName: lead.name,
+      enabled: true,
+    });
+
+    await this.db.discoveredCompany.update({
+      where: { id },
+      data: { promotedAt: new Date() },
+    });
+
+    return board;
+  }
+
+  /* -------------------------------- reads -------------------------------- */
+
+  async countOpportunities() {
+    const [total, byLifecycleRows, bySourceRows] = await Promise.all([
+      this.db.opportunity.count(),
+      this.db.opportunity.groupBy({ by: ["lifecycle"], _count: true }),
+      this.db.opportunitySource.groupBy({ by: ["sourceId"], _count: true }),
+    ]);
+
+    const byLifecycle: Record<string, number> = {};
+    for (const row of byLifecycleRows) {
+      byLifecycle[row.lifecycle] = row._count as unknown as number;
+    }
+
+    const bySource: Record<string, number> = {};
+    for (const row of bySourceRows) {
+      bySource[row.sourceId] = row._count as unknown as number;
+    }
+
+    const multiSourceRows = await this.db.opportunitySource.groupBy({
+      by: ["opportunityId"],
+      _count: { sourceId: true },
+      having: { sourceId: { _count: { gt: 1 } } },
+    });
+
+    return {
+      total,
+      byLifecycle,
+      bySource,
+      multiSource: multiSourceRows.length,
+    };
+  }
+
+  async listOpportunities(limit = 100): Promise<StoredOpportunity[]> {
+    const rows = await this.db.opportunity.findMany({
+      orderBy: { lastSeenAt: "desc" },
+      take: limit,
+      include: { company: true },
+    });
+
+    return rows.map((row) => ({
+      id: row.id,
+      slug: row.slug,
+      title: row.title,
+      companyId: row.companyId,
+      companySlug: row.company.slug,
+      companyName: row.company.name,
+      type: row.type,
+      location: row.location,
+      applicationUrl: row.applicationUrl,
+      lifecycle: row.lifecycle as StoredOpportunity["lifecycle"],
+      contentHash: row.contentHash,
+      deadline: row.deadline?.toISOString() ?? null,
+      lastSeenAt: row.lastSeenAt.toISOString(),
+      lastVerifiedAt: row.lastVerifiedAt.toISOString(),
+      closedAt: row.closedAt?.toISOString() ?? null,
+      reopenedAt: row.reopenedAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    }));
+  }
+}
+
+/* ------------------------------- helpers -------------------------------- */
+
+function toDate(value?: string | null): Date | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : new Date(ms);
+}
+
+function slugifyCompany(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 80) || "unknown"
+  );
+}
+
+function markFor(name: string): string {
+  const words = name.replace(/[^A-Za-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "??";
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[1][0]).toUpperCase();
+}
+
+function toSourceRecord(row: {
+  id: string;
+  label: string;
+  kind: string;
+  enabled: boolean;
+  syncIntervalMinutes: number;
+  minRequestIntervalMs: number;
+  maxItemsPerRun: number;
+  health: string;
+  consecutiveFailures: number;
+  lastSyncStartedAt: Date | null;
+  lastSuccessfulSyncAt: Date | null;
+  lastFailureAt: Date | null;
+  lastError: string | null;
+  accessRequirement: string | null;
+  complianceNote: string | null;
+}): SourceRecord {
+  return {
+    id: row.id,
+    label: row.label,
+    kind: row.kind,
+    enabled: row.enabled,
+    syncIntervalMinutes: row.syncIntervalMinutes,
+    minRequestIntervalMs: row.minRequestIntervalMs,
+    maxItemsPerRun: row.maxItemsPerRun,
+    health: row.health as SourceRecord["health"],
+    consecutiveFailures: row.consecutiveFailures,
+    lastSyncStartedAt: row.lastSyncStartedAt?.toISOString() ?? null,
+    lastSuccessfulSyncAt: row.lastSuccessfulSyncAt?.toISOString() ?? null,
+    lastFailureAt: row.lastFailureAt?.toISOString() ?? null,
+    lastError: row.lastError,
+    accessRequirement: row.accessRequirement,
+    complianceNote: row.complianceNote,
+  };
+}
+
+function toSyncRun(row: {
+  id: string;
+  sourceId: string;
+  status: string;
+  startedAt: Date;
+  finishedAt: Date | null;
+  durationMs: number | null;
+  boardsAttempted: number;
+  boardsSucceeded: number;
+  itemsFetched: number;
+  itemsRejected: number;
+  itemsCreated: number;
+  itemsUpdated: number;
+  itemsUnchanged: number;
+  itemsClosed: number;
+  itemsReopened: number;
+  duplicatesMerged: number;
+  warnings: string[];
+  error: string | null;
+}): SyncRunRecord {
+  return {
+    id: row.id,
+    sourceId: row.sourceId,
+    status: row.status as SyncStatus,
+    startedAt: row.startedAt.toISOString(),
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+    durationMs: row.durationMs,
+    boardsAttempted: row.boardsAttempted,
+    boardsSucceeded: row.boardsSucceeded,
+    itemsFetched: row.itemsFetched,
+    itemsRejected: row.itemsRejected,
+    itemsCreated: row.itemsCreated,
+    itemsUpdated: row.itemsUpdated,
+    itemsUnchanged: row.itemsUnchanged,
+    itemsClosed: row.itemsClosed,
+    itemsReopened: row.itemsReopened,
+    duplicatesMerged: row.duplicatesMerged,
+    warnings: row.warnings,
+    error: row.error,
+  };
+}
