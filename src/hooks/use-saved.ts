@@ -3,10 +3,20 @@
 import { useCallback, useMemo } from "react";
 import useSWR from "swr";
 
-import { fetcher, mutateJson, type SavedResponse } from "@/lib/api";
+import {
+  fetcher,
+  isUnauthenticated,
+  mutateJson,
+  type SavedResponse,
+} from "@/lib/api";
+import { useAuth } from "@/hooks/use-auth";
 
 /**
- * Bookmarked jobs, persisted in Postgres against the visitor's session.
+ * The signed-in user's bookmarked jobs, persisted in Postgres.
+ *
+ * Nothing is fetched while signed out, so a logged-out visitor sees an empty
+ * shortlist rather than an error — the shortlist is not broken, it just
+ * needs an account.
  *
  * Toggling is optimistic so the badge responds instantly, but a failed
  * request rolls the change back — the UI must never keep claiming something
@@ -15,11 +25,17 @@ import { fetcher, mutateJson, type SavedResponse } from "@/lib/api";
 const KEY = "/api/saved";
 
 export function useSaved() {
-  const { data, error, isLoading, mutate } = useSWR<SavedResponse>(KEY, fetcher, {
-    revalidateOnFocus: false,
-    // Two cards saving in one view should not fire two identical reads.
-    dedupingInterval: 2_000,
-  });
+  const { isSignedIn } = useAuth();
+
+  const { data, error, isLoading, mutate } = useSWR<SavedResponse>(
+    isSignedIn ? KEY : null,
+    fetcher,
+    {
+      revalidateOnFocus: false,
+      // Two cards saving in one view should not fire two identical reads.
+      dedupingInterval: 2_000,
+    },
+  );
 
   // Stable identity, so the callbacks below are not rebuilt every render.
   const ids = useMemo(() => data?.ids ?? [], [data]);
@@ -84,8 +100,8 @@ export function useSaved() {
     isSaved,
     toggleSaved,
     clearSaved,
-    isLoading,
-    error: error as Error | undefined,
+    isLoading: isSignedIn && isLoading,
+    error: isUnauthenticated(error) ? undefined : (error as Error | undefined),
     refresh: () => mutate(),
   };
 }

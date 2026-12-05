@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { AdminView } from "@/components/admin/admin-view";
 
 export const metadata: Metadata = {
-  title: "Ingestion engine — Noddy",
+  title: "Ingestion engine — J*B Finder",
   description: "Source registry, coverage, sync history and company discovery.",
 };
 

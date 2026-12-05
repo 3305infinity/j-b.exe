@@ -13,7 +13,7 @@ import {
 import type { OpportunityType } from "@/lib/types";
 
 export const SITE = {
-  name: "Noddy",
+  name: "J*B Finder",
   tagline: "Your next opportunity is out there.",
   description:
     "Jobs, internships, hackathons and competitions — discover opportunities, apply, and keep your entire career journey organized in one place.",

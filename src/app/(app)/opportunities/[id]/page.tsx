@@ -32,12 +32,12 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params;
   const job = await load(id);
-  if (!job) return { title: "Opportunity not found — Noddy" };
+  if (!job) return { title: "Opportunity not found — J*B Finder" };
 
   const source = job.sources[0]?.sourceId;
 
   return {
-    title: `${job.title} at ${job.company.name} — Noddy`,
+    title: `${job.title} at ${job.company.name} — J*B Finder`,
     // Built from real fields only. No invented summary.
     description: [
       job.title,

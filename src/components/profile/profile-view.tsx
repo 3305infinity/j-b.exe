@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { VerifyEmailBanner } from "@/components/auth/verify-banner";
 import { AlertTriangle, Check, Plus, RotateCcw, Save, User, X } from "lucide-react";
 
 import { useToast } from "@/components/providers/toast-provider";
@@ -22,6 +23,7 @@ import {
   DEGREES,
   GRAD_BATCHES,
   MODES,
+  ROLE_CATEGORIES,
   SKILLS,
   STIPEND_MAX,
   TYPES,
@@ -102,6 +104,8 @@ export function ProfileView() {
 
   return (
     <div className={cn("space-y-6", isLoading && "opacity-60")}>
+      <VerifyEmailBanner />
+
       <PageHeader
         icon={User}
         title="Profile"
@@ -157,12 +161,21 @@ export function ProfileView() {
                 <Label className="mb-1.5" htmlFor="p-email">
                   Email
                 </Label>
+                {/* Read-only: the address is the account identifier and is
+                    changed through the auth layer, not a profile form. */}
                 <Input
                   id="p-email"
                   type="email"
-                  value={draft.email ?? ""}
-                  onChange={(e) => setText("email", e.target.value)}
+                  value={draft.email}
+                  readOnly
+                  disabled
+                  className="opacity-70"
                 />
+                <p className="mt-1.5 text-[11px] text-muted-2">
+                  {draft.emailVerified
+                    ? "Confirmed."
+                    : "Not confirmed yet — see the banner above."}
+                </p>
               </div>
               <div className="sm:col-span-2">
                 <Label className="mb-1.5" htmlFor="p-headline">
@@ -274,6 +287,56 @@ export function ProfileView() {
                 </Select>
               </div>
             </div>
+
+            {/*
+              Academic record. Both are optional and both stay null when
+              blank — the eligibility engine reads a missing CGPA as "cannot
+              check", never as 0.0, which would fail every stated minimum.
+            */}
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div>
+                <Label className="mb-1.5" htmlFor="p-cgpa">
+                  CGPA <span className="text-muted-2">(optional)</span>
+                </Label>
+                <Input
+                  id="p-cgpa"
+                  type="number"
+                  min={0}
+                  max={10}
+                  step={0.01}
+                  value={draft.cgpa ?? ""}
+                  onChange={(e) =>
+                    set("cgpa", e.target.value ? Number(e.target.value) : null)
+                  }
+                  placeholder="Not set"
+                />
+              </div>
+              <div>
+                <Label className="mb-1.5" htmlFor="p-backlogs">
+                  Active backlogs{" "}
+                  <span className="text-muted-2">(optional)</span>
+                </Label>
+                <Input
+                  id="p-backlogs"
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={draft.backlogs ?? ""}
+                  onChange={(e) =>
+                    set(
+                      "backlogs",
+                      e.target.value ? Number(e.target.value) : null,
+                    )
+                  }
+                  placeholder="Not set"
+                />
+              </div>
+            </div>
+
+            <p className="mt-3 text-[11.5px] leading-relaxed text-muted-2">
+              Anything left blank shows as &ldquo;can&rsquo;t check&rdquo; on
+              jobs that require it, rather than a pass or a rejection.
+            </p>
           </Card>
 
           {/* Skills */}
@@ -437,6 +500,72 @@ export function ProfileView() {
                 );
               })}
             </div>
+
+            <Label className="mb-2 mt-5 text-muted-2">Role categories</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {ROLE_CATEGORIES.map((r) => {
+                const value = toDbEnum(r.value);
+                const active = draft.preferredRoles.includes(value);
+                return (
+                  <button
+                    key={r.value}
+                    type="button"
+                    onClick={() =>
+                      set(
+                        "preferredRoles",
+                        toggleIn(draft.preferredRoles, value),
+                      )
+                    }
+                    aria-pressed={active}
+                    className={cn(
+                      "rounded-md border px-2 py-1 text-[11.5px] transition-colors",
+                      active
+                        ? "border-brand/50 bg-brand/20 text-foreground"
+                        : "border-line bg-foreground/[0.02] text-muted hover:text-foreground",
+                    )}
+                  >
+                    {r.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <Label className="mb-1.5 mt-5" htmlFor="p-locations">
+              Preferred locations
+            </Label>
+            <Input
+              id="p-locations"
+              value={draft.preferredLocations.join(", ")}
+              onChange={(e) =>
+                set(
+                  "preferredLocations",
+                  e.target.value
+                    .split(",")
+                    .map((v) => v.trim())
+                    .filter(Boolean),
+                )
+              }
+              placeholder="Bengaluru, Remote"
+            />
+
+            <Label className="mb-1.5 mt-5" htmlFor="p-expected">
+              Expected stipend, per month{" "}
+              <span className="text-muted-2">(optional)</span>
+            </Label>
+            <Input
+              id="p-expected"
+              type="number"
+              min={0}
+              step={5000}
+              value={draft.expectedStipend ?? ""}
+              onChange={(e) =>
+                set(
+                  "expectedStipend",
+                  e.target.value ? Number(e.target.value) : null,
+                )
+              }
+              placeholder="Not set"
+            />
 
             <Label className="mb-1.5 mt-5" htmlFor="p-stipend">
               Minimum stipend — {formatInr(draft.minStipend)}/mo

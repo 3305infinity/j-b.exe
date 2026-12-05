@@ -1,104 +1,73 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
-import { cookies } from "next/headers";
+import { headers } from "next/headers";
+import { NextResponse } from "next/server";
 
-import { getPrisma } from "@/server/db";
+import { auth } from "@/server/auth";
 
 /**
- * Anonymous sessions.
+ * Who is making this request.
  *
- * There is no sign-up yet, but saved jobs and the application tracker have to
- * survive a refresh and live in Postgres rather than in a browser. So a
- * visitor gets an opaque cookie, and that cookie maps to a real `User` row.
+ * Replaces the anonymous-cookie scheme this file used to hold. That was a
+ * stepping stone and is gone: a session now means a real account, verified
+ * against a signed token Better Auth issued, and every user-owned row is
+ * keyed to `User.id`.
  *
- * This is a deliberate stepping stone, not a pretend auth system:
- *  - the cookie identifies a browser, not a person
- *  - it is httpOnly and sameSite=lax, so it is not readable from JS
- *  - when real sign-in arrives, the same User row gets an email and the
- *    session column is dropped — no data migration needed
- *
- * Nothing here is a security boundary. Two people sharing a browser share a
- * session, which is correct for a bookmark list and wrong for anything
- * sensitive — so nothing sensitive is stored against it.
+ * The rule the whole app depends on: **route handlers derive the user id
+ * from the session, never from the request body or a path parameter.** A
+ * client that sends someone else's id gains nothing, because nothing reads
+ * it. The `[id]` in `/api/applications/[id]` addresses a row, and every
+ * query on it is additionally scoped by `userId` — so a guessed id returns
+ * 404 rather than another person's data.
  */
-
-const COOKIE = "noddy_session";
-const MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
 export interface SessionUser {
   id: string;
-  sessionId: string;
+  email: string;
   name: string;
-  email: string | null;
+  emailVerified: boolean;
+  image: string | null;
 }
 
-/** Reads the session cookie without creating one. */
-export async function readSessionId(): Promise<string | null> {
-  const store = await cookies();
-  return store.get(COOKIE)?.value ?? null;
-}
-
-/**
- * Returns the current user, creating an anonymous one if needed.
- *
- * Route handlers can set cookies, so this is safe to call from them. It is
- * NOT safe to call during static rendering, which is why every route using
- * it is `force-dynamic`.
- */
-export async function getOrCreateSessionUser(): Promise<SessionUser> {
-  const db = getPrisma();
-  const store = await cookies();
-
-  const existingId = store.get(COOKIE)?.value;
-
-  if (existingId) {
-    const user = await db.user.findUnique({ where: { sessionId: existingId } });
-    if (user) {
-      return {
-        id: user.id,
-        sessionId: existingId,
-        name: user.name,
-        email: user.email,
-      };
-    }
-    // Cookie points at a user that no longer exists (a reset database, say).
-    // Fall through and mint a fresh one rather than erroring.
-  }
-
-  const sessionId = randomUUID();
-  const user = await db.user.create({
-    data: { sessionId, name: "" },
-  });
-
-  store.set(COOKIE, sessionId, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: MAX_AGE_SECONDS,
-  });
-
-  return { id: user.id, sessionId, name: user.name, email: user.email };
-}
-
-/**
- * Returns the current user, or null when the visitor has no session yet.
- *
- * Used by read-only endpoints so that merely loading a page does not create
- * a database row for every crawler that passes through.
- */
+/** The signed-in user, or null. Never creates anything. */
 export async function getSessionUser(): Promise<SessionUser | null> {
-  const sessionId = await readSessionId();
-  if (!sessionId) return null;
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user) return null;
 
-  const user = await getPrisma().user.findUnique({ where: { sessionId } });
-  if (!user) return null;
-
+  const user = session.user;
   return {
     id: user.id,
-    sessionId,
-    name: user.name,
     email: user.email,
+    name: user.name ?? "",
+    emailVerified: Boolean(user.emailVerified),
+    image: user.image ?? null,
   };
+}
+
+/** The 401 body every protected route returns, so the client can branch. */
+export const UNAUTHENTICATED = {
+  error: "Sign in to do that",
+  code: "UNAUTHENTICATED",
+} as const;
+
+export function unauthenticated(): NextResponse {
+  return NextResponse.json(UNAUTHENTICATED, { status: 401 });
+}
+
+/**
+ * Guard for a protected route handler.
+ *
+ * Returns either the user or a ready-made 401, so a handler cannot forget
+ * the check and still compile:
+ *
+ *   const guard = await requireUser();
+ *   if (!guard.ok) return guard.response;
+ *   // guard.user is typed and real from here on
+ */
+export async function requireUser(): Promise<
+  { ok: true; user: SessionUser } | { ok: false; response: NextResponse }
+> {
+  const user = await getSessionUser();
+  if (!user) return { ok: false, response: unauthenticated() };
+  return { ok: true, user };
 }

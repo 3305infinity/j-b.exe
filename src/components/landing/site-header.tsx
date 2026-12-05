@@ -1,10 +1,10 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { Bookmark, Compass, Menu, Moon, Sun, X } from "lucide-react";
 
-import { useSearch } from "@/components/providers/search-provider";
-import { useToast } from "@/components/providers/toast-provider";
+import { useAuth } from "@/hooks/use-auth";
 import { useSaved } from "@/hooks/use-saved";
 import { useTheme } from "@/hooks/use-theme";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,6 @@ const NAV_LINKS = [
   { href: "#explore", label: "Explore" },
   { href: "#categories", label: "Categories" },
   { href: "#how-it-works", label: "How it works" },
-  { href: "#board", label: "Your board" },
   { href: "#progress", label: "Progress" },
 ];
 
@@ -25,8 +24,7 @@ export function SiteHeader() {
 
   const { theme, toggleTheme } = useTheme();
   const { count } = useSaved();
-  const { goToResults } = useSearch();
-  const { toast } = useToast();
+  const { isSignedIn, isLoading } = useAuth();
 
   React.useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
@@ -89,36 +87,43 @@ export function SiteHeader() {
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              toast(
-                count > 0
-                  ? `${count} saved ${count === 1 ? "opportunity" : "opportunities"}`
-                  : "Nothing saved yet",
-                count > 0
-                  ? "Open Saved to see your shortlist with its deadlines."
-                  : "Tap the bookmark icon on any card to save it here.",
-              )
-            }
-            aria-label={`Saved opportunities: ${count}`}
-            className="relative hidden size-9 place-items-center rounded-lg border border-line text-muted transition-colors hover:border-line-strong hover:text-foreground sm:grid"
-          >
-            <Bookmark className="size-[17px]" />
-            {count > 0 && (
-              <span className="absolute -right-1.5 -top-1.5 grid min-w-[18px] animate-pop place-items-center rounded-full bg-brand px-1 text-[10px] font-bold text-white">
-                {count}
-              </span>
-            )}
-          </button>
+          {isSignedIn && (
+            <Link
+              href="/saved"
+              aria-label={`Saved opportunities: ${count}`}
+              className="relative hidden size-9 place-items-center rounded-lg border border-line text-muted transition-colors hover:border-line-strong hover:text-foreground sm:grid"
+            >
+              <Bookmark className="size-[17px]" />
+              {count > 0 && (
+                <span className="absolute -right-1.5 -top-1.5 grid min-w-[18px] animate-pop place-items-center rounded-full bg-brand px-1 text-[10px] font-bold text-white">
+                  {count}
+                </span>
+              )}
+            </Link>
+          )}
 
-          <Button
-            size="sm"
-            className="hidden sm:inline-flex"
-            onClick={() => goToResults()}
-          >
-            Get started
-          </Button>
+          {/* Rendered only once the session resolves, so the header does not
+              flash "Sign in" at somebody who is already signed in. */}
+          {!isLoading &&
+            (isSignedIn ? (
+              <Button size="sm" className="hidden sm:inline-flex" asChild>
+                <Link href="/dashboard">Open app</Link>
+              </Button>
+            ) : (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="hidden sm:inline-flex"
+                  asChild
+                >
+                  <Link href="/login">Log in</Link>
+                </Button>
+                <Button size="sm" className="hidden sm:inline-flex" asChild>
+                  <Link href="/signup">Sign up</Link>
+                </Button>
+              </>
+            ))}
 
           <button
             type="button"
@@ -146,15 +151,31 @@ export function SiteHeader() {
               </a>
             ))}
           </nav>
-          <Button
-            className="mt-5 w-full"
-            onClick={() => {
-              setMenuOpen(false);
-              goToResults();
-            }}
-          >
-            Get started
-          </Button>
+          <div className="mt-5 flex flex-col gap-2">
+            <Button asChild className="w-full" onClick={() => setMenuOpen(false)}>
+              <Link href={isSignedIn ? "/dashboard" : "/signup"}>
+                {isSignedIn ? "Open app" : "Create an account"}
+              </Link>
+            </Button>
+            {!isSignedIn && (
+              <Button
+                asChild
+                variant="secondary"
+                className="w-full"
+                onClick={() => setMenuOpen(false)}
+              >
+                <Link href="/login">Log in</Link>
+              </Button>
+            )}
+            <Button
+              asChild
+              variant="ghost"
+              className="w-full"
+              onClick={() => setMenuOpen(false)}
+            >
+              <Link href="/explore">Browse without an account</Link>
+            </Button>
+          </div>
         </div>
       )}
     </header>

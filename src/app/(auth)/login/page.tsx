@@ -1,0 +1,24 @@
+import { Suspense } from "react";
+import type { Metadata } from "next";
+
+import { LoginForm } from "@/components/auth/login-form";
+import { SITE } from "@/lib/site";
+
+export const metadata: Metadata = {
+  title: `Sign in — ${SITE.name}`,
+  description: "Sign in to your shortlist and application board.",
+  // Auth pages have nothing worth indexing and should never be a search result.
+  robots: { index: false, follow: false },
+};
+
+/**
+ * The form reads `useSearchParams`, which opts its subtree into client
+ * rendering, so it needs a Suspense boundary above it.
+ */
+export default function Page() {
+  return (
+    <Suspense fallback={<div className="h-[380px] animate-pulse rounded-2xl border border-line bg-surface/60" />}>
+      <LoginForm />
+    </Suspense>
+  );
+}

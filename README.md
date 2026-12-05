@@ -1,4 +1,4 @@
-# Noddy — opportunity discovery platform
+# J\*B Finder — opportunity discovery platform
 
 A job and opportunity discovery product for students and early-career folk:
 internships, full-time and part-time jobs, hackathons, buildathons, coding
@@ -40,18 +40,31 @@ npm run verify:all          # the three above, no infrastructure needed
 # Real infrastructure. Needs DATABASE_URL + REDIS_URL; no in-memory fallback.
 npm run verify:integration  # 65 checks against real PostgreSQL + Redis
 npm run verify:e2e          # the 9-stage journey, incl. a live ATS
-npm run verify:frontend     # 56 checks: the user journey over real HTTP
+npm run verify:auth         # 74 checks: auth, isolation, rate limits
+npm run verify:frontend     # 57 checks: the user journey over real HTTP
 npm run verify:groq         # the Groq provider; SKIPPED without GROQ_API_KEY
-npm run verify:real         # integration + e2e + frontend
+npm run verify:real         # integration + e2e + auth + frontend
 ```
 
-`verify:frontend` drives the running app, so build and start it first:
+`verify:auth` and `verify:frontend` drive the running app over HTTP, so
+build and start it first. Both legitimately create accounts, which the
+production rate limits would throttle, so raise the ceilings on a test host —
+throttling cannot be switched off, only loosened:
 
 ```bash
-npm run build && npm start
+npm run build
 npm run ingest              # the catalog must have listings
-npm run verify:frontend
+
+AUTH_SIGNUP_MAX=100 AUTH_SIGNIN_MAX=20 AUTH_RESET_MAX=50   BETTER_AUTH_URL=http://localhost:3000   npm start > ./tmp/server.log 2>&1 &
+
+APP_URL=http://localhost:3000 AUTH_SIGNIN_MAX=20   AUTH_LOG_FILE=./tmp/server.log npm run verify:auth
+APP_URL=http://localhost:3000 npm run verify:frontend
 ```
+
+`AUTH_LOG_FILE` is what lets the suite drive email verification and password
+reset end to end: this build has no mail provider, so those links are printed
+to the server log, and the suite reads them back and follows them. Without it
+those three checks report as skipped rather than quietly passing.
 
 The UI runs without environment variables, but with no `DATABASE_URL` the
 catalog is empty and every page says so rather than showing sample listings.
@@ -286,16 +299,80 @@ without `REDIS_URL` everything still runs inline.
 | `/dashboard` | Deadlines, pipeline, shortlist |
 | `/insights` | Funnel, response rate, category breakdown |
 | `/profile` | Details, skills and preferences |
-| `/settings` | Appearance, notifications, your stored data |
+| `/login` `/signup` | Account access |
+| `/forgot-password` `/reset-password` | Password recovery |
+| `/onboarding` | Three skippable steps after sign-up |
+| `/settings` | Appearance, notifications, your account and data |
 
 Each page reads the API; none of them bundle a catalog. Filter state lives in
 the query string, so `/explore?type=INTERNSHIP&batch=2027&paid=1` is a
 shareable search that the server re-runs in SQL.
 
+## Accounts
+
+Sign-up, sign-in, sign-out, email verification and password reset are handled
+by [Better Auth](https://better-auth.com) against the same Postgres database.
+Nothing about password hashing, token generation or cookie signing is written
+by hand here — that is the single most expensive thing to get subtly wrong,
+and nothing about this product justifies writing it.
+
+What this repo is responsible for, in `src/server/auth/`:
+
+- the secret, which is **fatal to omit in production** rather than silently
+  defaulted
+- cookie flags: `HttpOnly`, `SameSite=Lax`, `Secure` outside development
+- rate limits, counted in Postgres so they work without Redis and survive a
+  restart — tunable per deployment, never switchable off
+- outbound email, which currently has **no provider**: verification and reset
+  links are printed to the server log, and every surface that mentions them
+  says so instead of telling a user to check an inbox
+
+`src/server/session.ts` exposes `requireUser()`, the one way a route handler
+gets a user id. Handlers never read an id from a request body or a path
+parameter, and every user-owned query is additionally scoped by `userId`, so
+addressing another account's row returns 404 rather than their data.
+
+Browsing is deliberately public. An account is needed only to save a job,
+track an application, see personalised eligibility, edit a profile or keep a
+saved search.
+
+### Onboarding
+
+A three-step flow after sign-up, every step skippable, nothing gated on it.
+It collects graduation year, degree, branch, college, CGPA, backlogs, skills,
+preferred roles, locations, modes, types and expected stipend — all editable
+later from `/profile`.
+
+What an empty profile costs is a real eligibility answer, not access. Left
+blank, a field makes the engine report INSUFFICIENT_INFO and name the field;
+it never guesses and never silently passes.
+
+### Personalised eligibility
+
+`GET /api/jobs/[id]/eligibility` reads the signed-in user's stored profile —
+not a profile sent by the client — and returns one of four verdicts:
+
+| Verdict | Means |
+|---|---|
+| `ELIGIBLE` | every stated requirement is met |
+| `PROBABLY_ELIGIBLE` | met what was stated, some criteria were never stated |
+| `INELIGIBLE` | a stated requirement is failed; the blocker is named |
+| `INSUFFICIENT_INFO` | a stated requirement cannot be checked; the field is named |
+
+`blockers` and `unknowns` are separate arrays and are rendered separately. A
+requirement we cannot check is not a requirement you failed, and collapsing
+the two is the obvious bug this design exists to prevent.
+
+There is no match percentage. Skill overlap is returned, labelled advisory,
+and does not move the verdict — the employer decides what is required.
+
 ### Product API
 
 | Endpoint | What it does |
 |---|---|
+| `/api/auth/*` | Better Auth: sign-up, sign-in, sign-out, verify, reset |
+| `GET /api/jobs/[id]/eligibility` | Personalised verdict for the signed-in user |
+| `GET/POST/DELETE /api/alerts` | Saved searches (stored; nothing delivers them yet) |
 | `GET /api/opportunities` | Filtered, paginated search; `?facets=true` adds counts |
 | `GET /api/opportunities/[id]` | One listing with its full evidence-bearing intelligence |
 | `GET/POST/DELETE /api/saved` | The shortlist. `?all=true` on DELETE clears it |
@@ -394,10 +471,14 @@ checks against each mode's surface. Dark mode has its own validated steps.
 - Only Greenhouse was used for end-to-end verification. The other five
   connectors are covered by the offline suite and by live fetches, but not by
   the full persist → queue → extract → API journey.
-- **No authentication.** An anonymous session cookie stands in for sign-in, so
-  a user's data is tied to a browser rather than to them, and nothing is
-  password-protected. `src/server/session.ts` is a stepping stone, not a
-  security boundary.
+- **No email provider.** Verification and reset links are printed to the
+  server log instead of sent. Every surface that mentions them says so. Set
+  `EMAIL_TRANSPORT` to anything else and the app refuses to boot rather than
+  silently not delivering mail.
+- **Email verification is not enforced.** Sign-in works without it, because
+  gating on an email nobody can receive would lock out every user. The UI
+  shows an unverified banner instead.
+- **No OAuth, no 2FA, no account deletion.** Email and password only.
 - Notification toggles are stored in the browser and nothing delivers
   notifications yet; they are preferences for a feature that does not exist.
 - No drag-and-drop reordering within a Kanban column, and no undo on delete.

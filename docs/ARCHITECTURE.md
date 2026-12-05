@@ -88,9 +88,9 @@ These are enforced in code and covered by the integration suite:
 ## Running it
 
 ```bash
-docker run -d --name noddy-pg -e POSTGRES_PASSWORD=noddy \
-  -e POSTGRES_USER=noddy -e POSTGRES_DB=noddy -p 5432:5432 postgres:16-alpine
-docker run -d --name noddy-redis -p 6379:6379 redis:7-alpine
+docker run -d --name jbfinder-pg -e POSTGRES_PASSWORD=jbfinder \
+  -e POSTGRES_USER=jbfinder -e POSTGRES_DB=jbfinder -p 5432:5432 postgres:16-alpine
+docker run -d --name jbfinder-redis -p 6379:6379 redis:7-alpine
 
 npx prisma migrate deploy
 npm run worker            # ingestion + extraction + expiry workers
@@ -140,14 +140,57 @@ tab and writes nothing. Only an explicit Track creates an `Application`, and
 only reaching the Applied stage stamps `appliedAt`. The board is the user's
 record of what they did, so it must contain only what they said they did.
 
-### Session, and what it is not
+## Authentication
 
-`src/server/session.ts` issues an httpOnly `noddy_session` cookie and maps it
-to a `User` row, which is what makes the shortlist and board survive a reload.
-It is a deliberate stepping stone, not a pretend auth system: there is no
-password, no verification and no account recovery, so **nothing here is a
-security boundary**. Mutations are scoped by `userId` so one visitor cannot
-edit another's rows, but a stolen cookie is a stolen session.
+Better Auth owns password hashing (scrypt), session tokens, verification
+tokens and cookie handling. `src/server/auth/` configures it; nothing in this
+repo implements password or session cryptography.
+
+```
+browser                         server
+───────                         ──────
+authClient (no secrets)  ──▶    /api/auth/*        Better Auth
+useAuth()                ──▶    get-session         (cookie cache, 5 min)
+                                     │
+component ──▶ /api/saved ──▶ requireUser() ──▶ Postgres session row
+```
+
+### The two checks, and why both exist
+
+`src/middleware.ts` is **optimistic**: it only looks for a cookie, because
+middleware runs on the edge with no database. A forged cookie gets past it.
+It exists so a signed-out visitor lands on the login page instead of watching
+a dashboard render and fill with empty states.
+
+`requireUser()` in `src/server/session.ts` is **authoritative**: it validates
+the session against Postgres on every protected request. This is the security
+boundary. The suite proves the distinction by presenting an invented token
+and getting a 401.
+
+### Authorisation
+
+Route handlers derive the user id from the session, never from a request body
+or a path parameter. Every user-owned query carries `userId` alongside the row
+id, so `PATCH /api/applications/<someone else's id>` matches nothing and
+returns 404 — which is also the right answer to an id-guesser, since it does
+not confirm the row exists. `verify-auth` asserts this directly with two
+accounts.
+
+### What is deliberately not enforced
+
+Email verification does not gate sign-in. There is no mail provider in this
+build, so links are printed to the server log; gating on an email nobody can
+receive would lock out every user. The UI shows an unverified banner and says
+plainly where the link went.
+
+### Rate limiting
+
+Counted in Postgres (`RateLimit`), so it works without Redis and survives a
+restart. Sign-in, sign-up, password reset and verification mail each have
+their own ceiling. The ceilings are tunable per deployment — a test host has
+to raise the sign-up allowance, because an end-to-end suite legitimately
+creates several accounts a minute — but there is no switch that turns
+throttling off, only a different number.
 
 ## LLM provider
 
@@ -215,6 +258,7 @@ at `GET /api/admin/extraction`.
 | `npm run verify:intelligence` | extraction, eligibility, LLM failure modes | stubbed LLM |
 | `npm run verify:integration` | persistence, queueing, transactions | **real PG + Redis** |
 | `npm run verify:e2e` | the full 9-stage journey | **real PG + Redis + live ATS** |
+| `npm run verify:auth` | auth, isolation, CSRF, rate limits | **a running app + real PG** |
 | `npm run verify:frontend` | the 10-step user journey over HTTP | **a running app + real PG** |
 | `npm run verify:groq` | the Groq provider | **live Groq API** (SKIPPED without a key) |
 

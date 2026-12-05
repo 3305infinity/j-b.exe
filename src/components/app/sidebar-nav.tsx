@@ -4,8 +4,11 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
+import { Info, LogOut } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { useApplications } from "@/hooks/use-applications";
+import { useAuth, useSignOut } from "@/hooks/use-auth";
 import { useSaved } from "@/hooks/use-saved";
 import { NAV_ITEMS, SECONDARY_NAV, SITE, type NavItem } from "@/lib/site";
 import { cn } from "@/lib/utils";
@@ -82,11 +85,72 @@ function SidebarNavMarkup({
 }) {
   const { count: savedCount } = useSaved();
   const { applications } = useApplications();
+  const { isSignedIn, isLoading } = useAuth();
+  const signOut = useSignOut();
 
   const badges: Record<string, number> = {
     "/saved": savedCount,
     "/applications": applications.length,
   };
+
+  // Signed out, the rail offers the two things that actually work without
+  // an account — browsing and signing in — rather than six links that all
+  // bounce to a login page.
+  if (!isLoading && !isSignedIn) {
+    return (
+      <div className="flex h-full flex-col">
+        <Link
+          href="/"
+          onClick={onNavigate}
+          className="flex items-center gap-2.5 px-3 py-5 font-semibold tracking-tight text-foreground"
+        >
+          <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-brand-sky to-brand-violet shadow-[0_8px_20px_-8px_var(--brand)]">
+            <span className="text-[14px] font-bold text-white">J</span>
+          </span>
+          <span className="text-[17px]">{SITE.name}</span>
+        </Link>
+
+        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-1">
+          {NAV_ITEMS.filter((i) => i.href === "/explore").map((item) => (
+            <NavLink
+              key={item.href}
+              item={item}
+              pathname={pathname}
+              onNavigate={onNavigate}
+            />
+          ))}
+          <NavLink
+            item={{
+              href: "/#how-it-works",
+              label: "About",
+              icon: Info,
+              hint: "What this is and how it works",
+            }}
+            pathname={pathname}
+            onNavigate={onNavigate}
+          />
+        </nav>
+
+        <div className="space-y-2 px-3 pb-4">
+          <p className="text-[11.5px] leading-relaxed text-muted-2">
+            Browsing works without an account. Saving jobs and tracking
+            applications need one.
+          </p>
+          <Button asChild className="w-full" onClick={onNavigate}>
+            <Link href="/signup">Sign up</Link>
+          </Button>
+          <Button
+            asChild
+            variant="secondary"
+            className="w-full"
+            onClick={onNavigate}
+          >
+            <Link href="/login">Log in</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full flex-col">
@@ -96,7 +160,7 @@ function SidebarNavMarkup({
         className="flex items-center gap-2.5 px-3 py-5 font-semibold tracking-tight text-foreground"
       >
         <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-brand-sky to-brand-violet shadow-[0_8px_20px_-8px_var(--brand)]">
-          <span className="text-[14px] font-bold text-white">N</span>
+          <span className="text-[14px] font-bold text-white">J</span>
         </span>
         <span className="text-[17px]">{SITE.name}</span>
       </Link>
@@ -124,9 +188,14 @@ function SidebarNavMarkup({
         ))}
       </nav>
 
-      <p className="px-4 pb-4 pt-2 text-[11px] leading-snug text-muted-2">
-        No sources connected yet — the catalog is empty.
-      </p>
+      <button
+        type="button"
+        onClick={() => void signOut()}
+        className="mx-1 mb-3 mt-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13.5px] text-muted transition-colors hover:bg-foreground/[0.04] hover:text-foreground"
+      >
+        <LogOut className="size-[18px]" />
+        Log out
+      </button>
     </div>
   );
 }

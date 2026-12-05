@@ -5,26 +5,31 @@ import useSWR from "swr";
 
 import {
   fetcher,
+  isUnauthenticated,
   mutateJson,
   type ProfileResponse,
   type UserProfile,
 } from "@/lib/api";
 import { createPersistentStore, useStore } from "@/hooks/create-store";
+import { useAuth } from "@/hooks/use-auth";
 import type { NotificationSettings } from "@/lib/types";
 
 /**
- * The visitor's profile, persisted in Postgres against their session.
+ * The signed-in user's profile, stored in Postgres.
  *
- * `gradYear` is nullable on purpose and stays null until set. An unknown
- * graduation year must never satisfy a stated batch requirement — the
- * eligibility engine treats it as INSUFFICIENT_INFO, not a pass.
+ * Optional fields stay null until the user fills them in. That matters most
+ * for `gradYear`, `cgpa` and `backlogs`: the eligibility engine treats a
+ * missing value as INSUFFICIENT_INFO, not a pass, so defaulting any of them
+ * to a number here would quietly tell people they qualify for things they
+ * do not.
  */
 const KEY = "/api/me";
 
 export const EMPTY_PROFILE: UserProfile = {
   id: "",
   name: "",
-  email: null,
+  email: "",
+  emailVerified: false,
   headline: null,
   bio: null,
   location: null,
@@ -32,16 +37,26 @@ export const EMPTY_PROFILE: UserProfile = {
   gradYear: null,
   degree: null,
   branch: null,
+  cgpa: null,
+  backlogs: null,
   skills: [],
   preferredTypes: [],
   preferredModes: [],
+  preferredRoles: [],
+  preferredLocations: [],
   minStipend: 0,
+  expectedStipend: null,
+  onboardedAt: null,
   links: [],
 };
 
 export function useProfile() {
+  const { isSignedIn } = useAuth();
+
+  // Not even requested while signed out, so a logged-out visitor never sees
+  // a spurious error on a page that simply needs an account.
   const { data, error, isLoading, mutate } = useSWR<ProfileResponse>(
-    KEY,
+    isSignedIn ? KEY : null,
     fetcher,
     { revalidateOnFocus: false },
   );
@@ -56,13 +71,14 @@ export function useProfile() {
           optimisticData: {
             profile: { ...profile, ...patch },
             hasProfile: Boolean((patch.name ?? profile.name).trim()),
+            needsOnboarding: data?.needsOnboarding ?? false,
           },
           rollbackOnError: true,
           revalidate: false,
         },
       );
     },
-    [profile, mutate],
+    [profile, data, mutate],
   );
 
   const clearProfile = useCallback(async () => {
@@ -75,10 +91,12 @@ export function useProfile() {
   return {
     profile,
     hasProfile: data?.hasProfile ?? false,
+    needsOnboarding: data?.needsOnboarding ?? false,
     updateProfile,
     clearProfile,
-    isLoading,
-    error: error as Error | undefined,
+    isLoading: isSignedIn && isLoading,
+    // A 401 means "signed out", which is a state, not a failure.
+    error: isUnauthenticated(error) ? undefined : (error as Error | undefined),
   };
 }
 
@@ -99,7 +117,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
  * toggles server-side would imply a capability that does not exist.
  */
 const settingsStore = createPersistentStore<NotificationSettings>(
-  "noddy-notification-settings",
+  "jbfinder-notification-settings",
   DEFAULT_NOTIFICATION_SETTINGS,
   (v) => typeof v === "object" && v !== null,
 );

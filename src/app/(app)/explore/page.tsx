@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import { ExploreClient, ExploreSkeleton } from "@/components/explore/explore-client";
 
 export const metadata: Metadata = {
-  title: "Discover — Noddy",
+  title: "Discover — J*B Finder",
   description:
     "Search internships, jobs, hackathons, competitions, scholarships and research opportunities.",
 };

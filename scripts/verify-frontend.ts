@@ -69,8 +69,8 @@ class Client {
     }
   }
 
-  hasCookie(name: string): boolean {
-    return this.cookies.has(name);
+  get cookieNames(): string[] {
+    return [...this.cookies.keys()];
   }
 
   async request(
@@ -79,6 +79,9 @@ class Client {
   ): Promise<{ status: number; body: Record<string, never> }> {
     const headers: Record<string, string> = {
       accept: "application/json",
+      // Browsers send Origin on state-changing same-origin requests; the
+      // auth layer refuses them without it.
+      origin: APP_URL,
       ...((init.headers as Record<string, string>) ?? {}),
     };
     if (this.cookies.size > 0) headers.cookie = this.header();
@@ -131,6 +134,28 @@ async function main() {
   console.log(`${BOLD}Frontend journey${RESET}  ${DIM}${APP_URL}${RESET}`);
 
   const user = new Client();
+
+  /* ---------------------------------------------------------------- 0 --- */
+  step("0. Sign in");
+
+  // Saving and tracking need an account now, so the journey starts with one.
+  // Browsing, below, deliberately does not.
+  const account = {
+    name: "Journey Tester",
+    email: `journey-${Date.now()}@example.test`,
+    password: "a password for the journey suite",
+  };
+
+  const signUp = await user.post("/api/auth/sign-up/email", account);
+  check("signed up", signUp.status === 200, `HTTP ${signUp.status}`);
+
+  if (signUp.status !== 200) {
+    console.log(
+      `
+${RED}Could not create a test account. Start the server with a raised AUTH_SIGNUP_MAX.${RESET}`,
+    );
+    process.exit(1);
+  }
 
   /* ---------------------------------------------------------------- 1 --- */
   step("1. Open Discover");
@@ -356,13 +381,16 @@ async function main() {
 
   const before = await user.get("/api/saved");
   check(
-    "a first-time visitor has an empty shortlist",
+    "a new account has an empty shortlist",
     (before.body as unknown as { total: number }).total === 0,
   );
 
   const saveResponse = await user.post("/api/saved", { opportunityId: target.id });
   check("save succeeded", saveResponse.status === 200);
-  check("a session cookie was issued", user.hasCookie("noddy_session"));
+  check(
+    "the request carried a session",
+    user.cookieNames.some((c) => c.includes("session_token")),
+  );
 
   const afterSave = await user.get("/api/saved");
   const savedBody = afterSave.body as unknown as {
@@ -479,16 +507,16 @@ async function main() {
   /* --------------------------------------------------------------- 10 --- */
   step("10. Reload and confirm it persisted");
 
-  // A brand-new client: no cookie, so it must see none of the above.
+  // A brand-new client: no session, so these are refused outright rather
+  // than quietly returning an empty list.
   const stranger = new Client();
   const strangerSaved = await stranger.get("/api/saved");
   const strangerBoard = await stranger.get("/api/applications");
 
   check(
-    "another visitor sees none of this",
-    (strangerSaved.body as unknown as { total: number }).total === 0 &&
-      (strangerBoard.body as unknown as { total: number }).total === 0,
-    "sessions are isolated",
+    "a signed-out visitor is refused, not shown an empty list",
+    strangerSaved.status === 401 && strangerBoard.status === 401,
+    `HTTP ${strangerSaved.status} / ${strangerBoard.status}`,
   );
 
   // The original client, as after a page reload.
@@ -555,3 +583,8 @@ main().catch((error) => {
   console.error(error);
   process.exit(1);
 });
+
+// This file has no imports, so the marker keeps it a module rather than a
+// global script — without it every top-level name would collide with the
+// other HTTP suites.
+export {};

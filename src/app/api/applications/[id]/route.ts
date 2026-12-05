@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { STAGE_VALUES } from "@/lib/taxonomy";
 import { getPrisma } from "@/server/db";
-import { getSessionUser } from "@/server/session";
+import { requireUser } from "@/server/session";
 import { toDbStage, toUiStage } from "@/server/stages";
 
 export const dynamic = "force-dynamic";
@@ -13,18 +13,22 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const user = await getSessionUser();
-
-  if (!user) {
-    return NextResponse.json({ error: "No session" }, { status: 401 });
-  }
+  const guard = await requireUser();
+  if (!guard.ok) return guard.response;
 
   const body = await request.json().catch(() => ({}));
   const db = getPrisma();
 
-  // Scoped to the session's own rows, so one visitor cannot edit another's.
+  /**
+   * Scoped by userId as well as id.
+   *
+   * `id` addresses a row; it does not authorise access to it. Another
+   * user's application id therefore matches nothing and returns 404 —
+   * which is also the right answer to give an id-guesser, since it does
+   * not confirm the row exists.
+   */
   const existing = await db.application.findFirst({
-    where: { id, userId: user.id },
+    where: { id, userId: guard.user.id },
   });
 
   if (!existing) {
@@ -81,12 +85,13 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const user = await getSessionUser();
+  const guard = await requireUser();
+  if (!guard.ok) return guard.response;
 
-  if (!user) {
-    return NextResponse.json({ error: "No session" }, { status: 401 });
-  }
-
-  await getPrisma().application.deleteMany({ where: { id, userId: user.id } });
+  // deleteMany, not delete: scoped by userId, so another user's id is a
+  // no-op rather than a deletion.
+  await getPrisma().application.deleteMany({
+    where: { id, userId: guard.user.id },
+  });
   return NextResponse.json({ deleted: true });
 }

@@ -24,11 +24,13 @@ import {
 } from "lucide-react";
 
 import { useToast } from "@/components/providers/toast-provider";
+import { EligibilityPanel } from "@/components/explore/eligibility-panel";
 import { JobCard } from "@/components/explore/job-card";
 import { Button } from "@/components/ui/button";
 import { OrgMark } from "@/components/ui/opportunity-card";
 import { Card, CardTitle } from "@/components/ui/surface";
 import { useApplications } from "@/hooks/use-applications";
+import { useRequireAuth } from "@/hooks/use-auth";
 import { useSaved } from "@/hooks/use-saved";
 import {
   describeCompensation,
@@ -154,7 +156,7 @@ function EvidenceNote({
       )}
 
       <p className="mt-1.5 text-[10.5px] uppercase tracking-[0.06em] text-muted-2">
-        {inferred ? "Inferred by Noddy" : "Stated by the employer"} ·{" "}
+        {inferred ? "Inferred by J*B Finder" : "Stated by the employer"} ·{" "}
         {METHOD_LABEL[evidence.method] ?? evidence.method} ·{" "}
         {confidenceLabel(evidence.confidence)}
       </p>
@@ -277,6 +279,7 @@ function EvidenceList({
 export function OpportunityDetailView({ job }: { job: JobDetail }) {
   const { isSaved, toggleSaved } = useSaved();
   const { track, byOpportunity } = useApplications();
+  const { ensureSignedIn } = useRequireAuth();
   const { toast } = useToast();
 
   const [busy, setBusy] = React.useState<"save" | "track" | null>(null);
@@ -313,6 +316,7 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
   const applyLabel = typeMeta?.applyLabel ?? "Apply";
 
   async function onSave() {
+    if (!ensureSignedIn()) return;
     setBusy("save");
     try {
       await toggleSaved(job.id);
@@ -328,6 +332,7 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
    * employer's form is not the same as having applied.
    */
   async function onTrack() {
+    if (!ensureSignedIn()) return;
     setBusy("track");
     try {
       const result = await track(job.id, "interested");
@@ -602,7 +607,10 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
 
         {/* Sidebar */}
         <aside className="space-y-5">
-          {/* Eligibility, each line with the quote behind it. */}
+          {/* The personalised answer, above the raw requirements. */}
+          <EligibilityPanel jobId={job.id} />
+
+          {/* What the employer stated, each line with the quote behind it. */}
           <Card>
             <CardTitle>
               <GraduationCap className="size-4 text-muted-2" />

@@ -3,18 +3,18 @@ import { NextResponse } from "next/server";
 import { STAGE_VALUES } from "@/lib/taxonomy";
 import { createCatalog } from "@/server/catalog";
 import { getPrisma } from "@/server/db";
-import { getOrCreateSessionUser, getSessionUser } from "@/server/session";
+import { requireUser } from "@/server/session";
 import { toDbStage, toUiStage } from "@/server/stages";
 
 export const dynamic = "force-dynamic";
 
 /** The visitor's tracked applications, with the job attached. */
 export async function GET() {
-  const user = await getSessionUser();
-  if (!user) return NextResponse.json({ items: [], total: 0 });
+  const guard = await requireUser();
+  if (!guard.ok) return guard.response;
 
   const rows = await getPrisma().application.findMany({
-    where: { userId: user.id },
+    where: { userId: guard.user.id },
     orderBy: { updatedAt: "desc" },
   });
 
@@ -59,6 +59,10 @@ export async function GET() {
  * applied, and recording it would make the user's own board lie to them.
  */
 export async function POST(request: Request) {
+  const guard = await requireUser();
+  if (!guard.ok) return guard.response;
+  const userId = guard.user.id;
+
   const body = await request.json().catch(() => ({}));
   const opportunityId = String(body.opportunityId ?? "");
   const stage = String(body.stage ?? "interested");
@@ -81,11 +85,10 @@ export async function POST(request: Request) {
     );
   }
 
-  const user = await getOrCreateSessionUser();
   const db = getPrisma();
 
   const existing = await db.application.findUnique({
-    where: { userId_opportunityId: { userId: user.id, opportunityId } },
+    where: { userId_opportunityId: { userId, opportunityId } },
   });
 
   if (existing) {
@@ -98,7 +101,7 @@ export async function POST(request: Request) {
 
   const created = await db.application.create({
     data: {
-      userId: user.id,
+      userId,
       opportunityId,
       stage: toDbStage(stage) as never,
       note: typeof body.note === "string" ? body.note.slice(0, 2000) : "",
@@ -123,6 +126,9 @@ export async function POST(request: Request) {
  * fallback behaviour of a malformed request.
  */
 export async function DELETE(request: Request) {
+  const guard = await requireUser();
+  if (!guard.ok) return guard.response;
+
   if (new URL(request.url).searchParams.get("all") !== "true") {
     return NextResponse.json(
       { error: "Pass ?all=true to clear the board" },
@@ -130,11 +136,8 @@ export async function DELETE(request: Request) {
     );
   }
 
-  const user = await getSessionUser();
-  if (!user) return NextResponse.json({ cleared: 0 });
-
   const { count } = await getPrisma().application.deleteMany({
-    where: { userId: user.id },
+    where: { userId: guard.user.id },
   });
 
   return NextResponse.json({ cleared: count });

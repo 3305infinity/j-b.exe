@@ -7,6 +7,7 @@ import { Bookmark, Clock, ExternalLink, MapPin } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/providers/toast-provider";
+import { useRequireAuth } from "@/hooks/use-auth";
 import { useSaved } from "@/hooks/use-saved";
 import {
   describeCompensation,
@@ -55,6 +56,7 @@ export function OpportunityCard({
   style?: React.CSSProperties;
 }) {
   const { isSaved, toggleSaved } = useSaved();
+  const { ensureSignedIn } = useRequireAuth();
   const { toast } = useToast();
   const [busy, setBusy] = React.useState(false);
 
@@ -67,6 +69,7 @@ export function OpportunityCard({
   const pay = describeCompensation(job.compensation);
 
   async function onSave() {
+    if (!ensureSignedIn()) return;
     setBusy(true);
     try {
       await toggleSaved(job.id);

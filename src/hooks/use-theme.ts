@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 
 export type Theme = "dark" | "light";
 
-const STORAGE_KEY = "noddy-theme";
+const STORAGE_KEY = "jbfinder-theme";
 
 /**
  * The DOM is the source of truth for the theme — the inline script below

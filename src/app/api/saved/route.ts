@@ -3,20 +3,24 @@ import { NextResponse } from "next/server";
 import { createCatalog } from "@/server/catalog";
 import { toCard } from "@/server/catalog/card";
 import { getPrisma } from "@/server/db";
-import { getOrCreateSessionUser, getSessionUser } from "@/server/session";
+import { requireUser } from "@/server/session";
 
 export const dynamic = "force-dynamic";
 
-/** The visitor's bookmarked jobs, newest first. */
-export async function GET() {
-  const user = await getSessionUser();
+/**
+ * The signed-in user's shortlist.
+ *
+ * Every query is scoped by the id on the session, never by anything the
+ * client sent. There is no code path here that can read another user's rows.
+ */
 
-  // No session yet means nothing saved. Deliberately does not create a user,
-  // so a crawler cannot fill the table with empty rows.
-  if (!user) return NextResponse.json({ items: [], ids: [], total: 0 });
+/** Bookmarked jobs, newest first. */
+export async function GET() {
+  const guard = await requireUser();
+  if (!guard.ok) return guard.response;
 
   const rows = await getPrisma().savedOpportunity.findMany({
-    where: { userId: user.id },
+    where: { userId: guard.user.id },
     orderBy: { createdAt: "desc" },
     select: { opportunityId: true, createdAt: true },
   });
@@ -41,6 +45,9 @@ export async function GET() {
 
 /** Saves a job. Idempotent. */
 export async function POST(request: Request) {
+  const guard = await requireUser();
+  if (!guard.ok) return guard.response;
+
   const body = await request.json().catch(() => ({}));
   const opportunityId = String(body.opportunityId ?? "");
 
@@ -59,11 +66,11 @@ export async function POST(request: Request) {
     );
   }
 
-  const user = await getOrCreateSessionUser();
-
   await getPrisma().savedOpportunity.upsert({
-    where: { userId_opportunityId: { userId: user.id, opportunityId } },
-    create: { userId: user.id, opportunityId },
+    where: {
+      userId_opportunityId: { userId: guard.user.id, opportunityId },
+    },
+    create: { userId: guard.user.id, opportunityId },
     update: {},
   });
 
@@ -78,14 +85,14 @@ export async function POST(request: Request) {
  * never wipe the list by accident.
  */
 export async function DELETE(request: Request) {
+  const guard = await requireUser();
+  if (!guard.ok) return guard.response;
+
   const params = new URL(request.url).searchParams;
 
   if (params.get("all") === "true") {
-    const user = await getSessionUser();
-    if (!user) return NextResponse.json({ cleared: 0 });
-
     const { count } = await getPrisma().savedOpportunity.deleteMany({
-      where: { userId: user.id },
+      where: { userId: guard.user.id },
     });
     return NextResponse.json({ cleared: count });
   }
@@ -99,12 +106,10 @@ export async function DELETE(request: Request) {
     );
   }
 
-  const user = await getSessionUser();
-  if (user) {
-    await getPrisma().savedOpportunity.deleteMany({
-      where: { userId: user.id, opportunityId },
-    });
-  }
+  // Scoped by userId, so passing someone else's row id deletes nothing.
+  await getPrisma().savedOpportunity.deleteMany({
+    where: { userId: guard.user.id, opportunityId },
+  });
 
   return NextResponse.json({ saved: false, opportunityId });
 }

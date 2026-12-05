@@ -9,7 +9,7 @@ import { BoardNotFoundError, type HttpClient } from "@/server/ingestion/types";
 
 export const USER_AGENT =
   process.env.INGESTION_USER_AGENT ??
-  "NoddyJobAggregator/0.1 (+https://github.com/noddy; contact: ops@noddy.example)";
+  "JBFinderJobAggregator/0.1 (+https://github.com/3305infinity/j-b.exe; contact: ops@jbfinder.example)";
 
 export class HttpError extends Error {
   constructor(

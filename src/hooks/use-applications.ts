@@ -5,15 +5,20 @@ import useSWR from "swr";
 
 import {
   fetcher,
+  isUnauthenticated,
   mutateJson,
   type ApplicationsResponse,
   type TrackedApplication,
   type TrackerStage,
 } from "@/lib/api";
+import { useAuth } from "@/hooks/use-auth";
 import { STAGE_VALUES } from "@/lib/taxonomy";
 
 /**
- * The application tracker, persisted in Postgres.
+ * The signed-in user's application tracker, persisted in Postgres.
+ *
+ * Not fetched while signed out: an empty board and a failed board look
+ * different, and a visitor without an account has the former.
  *
  * Nothing is added here implicitly. In particular, opening an employer's
  * application page does NOT create a row: pressing "apply" is not the same
@@ -23,8 +28,10 @@ import { STAGE_VALUES } from "@/lib/taxonomy";
 const KEY = "/api/applications";
 
 export function useApplications() {
+  const { isSignedIn } = useAuth();
+
   const { data, error, isLoading, mutate } = useSWR<ApplicationsResponse>(
-    KEY,
+    isSignedIn ? KEY : null,
     fetcher,
     { revalidateOnFocus: false, dedupingInterval: 2_000 },
   );
@@ -157,8 +164,8 @@ export function useApplications() {
     clearBoard,
     byOpportunity,
     countByStage,
-    isLoading,
-    error: error as Error | undefined,
+    isLoading: isSignedIn && isLoading,
+    error: isUnauthenticated(error) ? undefined : (error as Error | undefined),
     refresh: () => mutate(),
   };
 }

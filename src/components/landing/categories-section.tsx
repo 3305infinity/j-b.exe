@@ -33,7 +33,7 @@ export function CategoriesSection() {
           icon={LayoutGrid}
           align="center"
           title="Every kind of opportunity, one place"
-          description="Career growth isn't only job boards. Noddy tracks the contests, grants and programs that actually move a student's résumé forward."
+          description="Career growth isn't only job boards. J*B Finder tracks the contests, grants and programs that actually move a student's résumé forward."
         />
 
         <CardSlider label="Opportunity categories" className="mt-8">

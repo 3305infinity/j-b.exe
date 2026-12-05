@@ -72,7 +72,7 @@ export async function getRedditToken(
         Authorization: `Basic ${credentials}`,
         "Content-Type": "application/x-www-form-urlencoded",
         "User-Agent":
-          process.env.INGESTION_USER_AGENT ?? "NoddyJobAggregator/0.1",
+          process.env.INGESTION_USER_AGENT ?? "JBFinderJobAggregator/0.1",
       },
       body: "grant_type=client_credentials",
     },

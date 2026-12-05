@@ -19,7 +19,8 @@
     "extract:live": "tsx --conditions=react-server scripts/extract-live.ts",
     "verify:integration": "tsx --conditions=react-server scripts/verify-integration.ts",
     "verify:e2e": "tsx --conditions=react-server scripts/verify-e2e.ts",
-    "verify:real": "npm run verify:integration && npm run verify:e2e && npm run verify:frontend",
+    "verify:real": "npm run verify:integration && npm run verify:e2e && npm run verify:auth && npm run verify:frontend",
+    "verify:auth": "tsx scripts/verify-auth.ts",
     "verify:frontend": "tsx scripts/verify-frontend.ts",
     "verify:groq": "tsx --conditions=react-server scripts/verify-groq.ts"
   },
@@ -40,6 +41,7 @@
     "@radix-ui/react-switch": "^1.4.1",
     "@radix-ui/react-tabs": "^1.2.1",
     "@radix-ui/react-tooltip": "^1.4.1",
+    "better-auth": "^1.7.29",
     "bullmq": "^6.7.12",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

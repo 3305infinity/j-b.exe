@@ -142,8 +142,8 @@ export function SiteFooter() {
 
         <div className="mt-14 flex flex-col gap-4 border-t border-line pt-7 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-[12.5px] text-muted-2">
-            © {year ?? ""} {SITE.name}. Frontend preview — all
-            opportunities shown are sample data, not live listings.
+            © {year ?? ""} {SITE.name}. Listings are collected from public
+            job boards and link back to the original postings.
           </p>
           <p className="text-[12.5px] text-muted-2">
             Built with Next.js, Tailwind CSS and Lucide.

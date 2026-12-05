@@ -204,7 +204,7 @@ async function main() {
 
   const queue = new Queue("intelligence", {
     connection: redis,
-    prefix: process.env.QUEUE_PREFIX ?? "noddy",
+    prefix: process.env.QUEUE_PREFIX ?? "jbfinder",
   });
   await queue.drain(true);
 
@@ -244,7 +244,7 @@ async function main() {
     {
       connection: redis,
       concurrency: 1,
-      prefix: process.env.QUEUE_PREFIX ?? "noddy",
+      prefix: process.env.QUEUE_PREFIX ?? "jbfinder",
     },
   );
 
@@ -384,7 +384,7 @@ async function main() {
     const head = await fetch(applyUrl, {
       method: "GET",
       redirect: "follow",
-      headers: { "User-Agent": "NoddyJobAggregator/0.1 (link check)" },
+      headers: { "User-Agent": "JBFinderJobAggregator/0.1 (link check)" },
     });
     assert(
       head.status < 400,

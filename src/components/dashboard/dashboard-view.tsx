@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import useSWR from "swr";
+import { VerifyEmailBanner } from "@/components/auth/verify-banner";
 import {
   ArrowRight,
   Bookmark,
@@ -129,6 +130,8 @@ export function DashboardView() {
 
   return (
     <div className="space-y-6">
+      <VerifyEmailBanner />
+
       <PageHeader
         icon={LayoutDashboard}
         title={firstName ? `Hey ${firstName} 👋` : "Dashboard"}

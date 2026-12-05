@@ -453,15 +453,22 @@ model SyncLogEntry {
 /* -------------------------------------------------------------------------- */
 
 model User {
-  id    String @id @default(cuid())
-  /// Null for anonymous sessions — there is no sign-up yet.
-  email String? @unique
-  name  String  @default("")
+  id String @id @default(cuid())
 
-  /// Opaque cookie value identifying an anonymous visitor. Replaced by a
-  /// real auth subject when sign-in exists.
-  sessionId String? @unique
+  /// Required and unique: every user is now a real account. Anonymous
+  /// sessions were removed when sign-in landed, so there is no longer a
+  /// User row without an email behind it.
+  email         String  @unique
+  emailVerified Boolean @default(false)
+  name          String  @default("")
+  image         String?
 
+  /// Better Auth owns these three relations. Credentials live in Account
+  /// (hashed by scrypt); this app never reads or writes them directly.
+  sessions     Session[]
+  accounts     Account[]
+
+  /* --- profile, filled in during onboarding and editable afterwards --- */
   headline String?
   bio      String? @db.Text
   location String?
@@ -469,11 +476,25 @@ model User {
   gradYear Int?
   degree   String?
   branch   String?
-  skills   String[]
 
-  preferredTypes OpportunityType[]
-  preferredModes WorkMode[]
-  minStipend     Int               @default(0)
+  /// Null, never 0. An unknown CGPA must not satisfy a stated minimum, and
+  /// an unknown backlog count must not satisfy "no backlogs".
+  cgpa     Float?
+  backlogs Int?
+
+  skills String[]
+
+  preferredTypes     OpportunityType[]
+  preferredModes     WorkMode[]
+  preferredRoles     RoleCategory[]
+  preferredLocations String[]
+  minStipend         Int               @default(0)
+  /// What the user hopes to earn per month, in INR. Null when not stated.
+  expectedStipend    Int?
+
+  /// Set when onboarding is finished or explicitly skipped. Null means the
+  /// user has not been through it — it does not block anything.
+  onboardedAt DateTime?
 
   links                Json?
   notificationSettings Json?
@@ -481,9 +502,96 @@ model User {
   saved         SavedOpportunity[]
   applications  Application[]
   notifications Notification[]
+  alerts        Alert[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+/// Better Auth session. One row per signed-in browser.
+model Session {
+  id        String   @id
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+/// Better Auth credential/OAuth account. For email+password sign-up the
+/// scrypt hash lives in `password`; it is never read by application code.
+model Account {
+  id                    String    @id
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId             String
+  providerId            String
+  accessToken           String?
+  refreshToken          String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  idToken               String?
+  password              String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+/// Short-lived tokens for email verification and password reset.
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+/// Rate-limit counters, kept in Postgres so throttling works with or without
+/// Redis. Login and sign-up must be throttled even in a bare deployment.
+model RateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+}
+
+/// A saved search the user wants to be told about.
+///
+/// Nothing delivers alerts yet. The rows are real and user-owned, and the UI
+/// says plainly that delivery is not built — an alert that silently never
+/// fires would be worse than no alert feature.
+model Alert {
+  id String @id @default(cuid())
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name String
+  /// The Explore query string this alert watches, e.g. "type=INTERNSHIP&paid=1".
+  query String
+
+  enabled     Boolean   @default(true)
+  lastRunAt   DateTime?
+  lastSeenJob String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
 }
 
 model SavedOpportunity {

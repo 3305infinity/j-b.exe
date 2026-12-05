@@ -13,13 +13,13 @@ import type { AppNotification } from "@/lib/types";
  * once ingestion is live; `push` is the insertion point.
  */
 const store = createPersistentStore<AppNotification[]>(
-  "noddy-notifications",
+  "jbfinder-notifications",
   [],
   (v) => Array.isArray(v),
 );
 
 const readStore = createPersistentStore<string[]>(
-  "noddy-notifications-read",
+  "jbfinder-notifications-read",
   [],
   (v) => Array.isArray(v),
 );

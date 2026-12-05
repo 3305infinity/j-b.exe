@@ -32,6 +32,17 @@ export async function fetcher<T>(url: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/**
+ * True when a request failed only because nobody is signed in.
+ *
+ * Worth distinguishing: "sign in to see your shortlist" and "your shortlist
+ * failed to load" are different messages, and showing the second to a
+ * logged-out visitor is both wrong and alarming.
+ */
+export function isUnauthenticated(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
 export async function mutateJson<T>(
   url: string,
   method: "POST" | "PATCH" | "DELETE",
@@ -292,10 +303,20 @@ export interface ApplicationsResponse {
   total: number;
 }
 
+/**
+ * The signed-in user's profile.
+ *
+ * Every optional field is nullable rather than defaulted. That is load-bearing:
+ * the eligibility engine reads `gradYear`, `cgpa` and `backlogs`, and must be
+ * able to tell "does not qualify" from "we cannot tell yet". A `cgpa` of 0
+ * would silently fail every minimum; a `backlogs` of 0 would silently pass
+ * every "no backlogs" rule.
+ */
 export interface UserProfile {
   id: string;
   name: string;
-  email: string | null;
+  email: string;
+  emailVerified: boolean;
   headline: string | null;
   bio: string | null;
   location: string | null;
@@ -303,16 +324,81 @@ export interface UserProfile {
   gradYear: number | null;
   degree: string | null;
   branch: string | null;
+  cgpa: number | null;
+  backlogs: number | null;
   skills: string[];
   preferredTypes: string[];
   preferredModes: string[];
+  preferredRoles: string[];
+  preferredLocations: string[];
   minStipend: number;
+  expectedStipend: number | null;
+  /** Null until onboarding is finished or explicitly skipped. */
+  onboardedAt: string | null;
   links: { label: string; url: string }[];
 }
 
 export interface ProfileResponse {
   profile: UserProfile | null;
   hasProfile: boolean;
+  needsOnboarding: boolean;
+}
+
+/* ------------------------------ Eligibility ------------------------------ */
+
+export type EligibilityVerdict =
+  | "ELIGIBLE"
+  | "PROBABLY_ELIGIBLE"
+  | "INELIGIBLE"
+  | "INSUFFICIENT_INFO";
+
+export interface EligibilityCheck {
+  criterion: string;
+  outcome: "pass" | "fail" | "unknown" | "not-applicable";
+  reason: string;
+  required?: string;
+  candidate?: string;
+  /** The employer's own words backing the requirement. */
+  evidence?: string | null;
+  /** Only true when failing this is disqualifying. */
+  isHardBlocker: boolean;
+}
+
+export interface EligibilityResponse {
+  opportunityId: string;
+  verdict: EligibilityVerdict;
+  summary: string;
+  checks: EligibilityCheck[];
+  /** Criteria the user fails outright. */
+  blockers: EligibilityCheck[];
+  /** Criteria that could not be evaluated, kept separate from blockers. */
+  unknowns: EligibilityCheck[];
+  /** Profile fields that would turn an unknown into a real answer. */
+  missingProfileFields: string[];
+  /** Advisory only. Never affects the verdict. */
+  skillOverlap: {
+    matched: string[];
+    missingRequired: string[];
+    missingPreferred: string[];
+  };
+  /** False when the listing has not been analysed yet. */
+  extracted: boolean;
+}
+
+export interface Alert {
+  id: string;
+  name: string;
+  query: string;
+  enabled: boolean;
+  lastRunAt: string | null;
+  createdAt: string;
+}
+
+export interface AlertsResponse {
+  items: Alert[];
+  total: number;
+  /** False while nothing delivers alerts. The UI must not imply otherwise. */
+  deliveryEnabled: boolean;
 }
 
 export interface StatsResponse {

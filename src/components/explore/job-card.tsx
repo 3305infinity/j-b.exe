@@ -17,6 +17,7 @@ import { useToast } from "@/components/providers/toast-provider";
 import { Button } from "@/components/ui/button";
 import { OrgMark } from "@/components/ui/opportunity-card";
 import { useApplications } from "@/hooks/use-applications";
+import { useRequireAuth } from "@/hooks/use-auth";
 import { useSaved } from "@/hooks/use-saved";
 import {
   describeCompensation,
@@ -49,6 +50,7 @@ function Meta({
 export function JobCard({ job }: { job: JobCardData }) {
   const { isSaved, toggleSaved } = useSaved();
   const { track, byOpportunity } = useApplications();
+  const { ensureSignedIn } = useRequireAuth();
   const { toast } = useToast();
 
   const [busy, setBusy] = React.useState<"save" | "track" | null>(null);
@@ -65,6 +67,10 @@ export function JobCard({ job }: { job: JobCardData }) {
   const mode = toModeKey(job.mode);
 
   async function onSave() {
+    // Sends a signed-out visitor to login carrying this page as the return
+    // destination, so they come back to this exact job and can press again.
+    if (!ensureSignedIn()) return;
+
     setBusy("save");
     try {
       await toggleSaved(job.id);
@@ -85,6 +91,8 @@ export function JobCard({ job }: { job: JobCardData }) {
    * same as having applied, so pressing Apply never writes to the tracker.
    */
   async function onTrack() {
+    if (!ensureSignedIn()) return;
+
     setBusy("track");
     try {
       const result = await track(job.id, "interested");

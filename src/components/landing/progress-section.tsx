@@ -57,7 +57,7 @@ export function ProgressSection() {
               icon={Target}
               align="center"
               title="Rejection is loud. Progress is quiet."
-              description="Noddy keeps a running record of the quiet part — so a slow week reads as a slow week, not as failure."
+              description="J*B Finder keeps a running record of the quiet part — so a slow week reads as a slow week, not as failure."
             />
 
             <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

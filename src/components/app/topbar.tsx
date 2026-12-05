@@ -23,7 +23,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -31,8 +30,8 @@ import { Avatar } from "@/components/ui/surface";
 import { useNotifications } from "@/hooks/use-notifications";
 import { useProfile } from "@/hooks/use-profile";
 import { useMounted } from "@/hooks/use-mounted";
+import { useAuth, useSignOut } from "@/hooks/use-auth";
 import { useTheme } from "@/hooks/use-theme";
-import { useToast } from "@/components/providers/toast-provider";
 import { cn, formatRelativeFromIso } from "@/lib/utils";
 
 const NOTIFICATION_ICON = {
@@ -147,9 +146,14 @@ function NotificationsMenu() {
 
 function UserMenu() {
   const { profile, hasProfile } = useProfile();
-  const displayName = hasProfile ? profile.name : "Your profile";
+  const { user } = useAuth();
+  const signOut = useSignOut();
   const { theme, toggleTheme } = useTheme();
-  const { toast } = useToast();
+
+  // Falls back through profile name, then account name, then the email —
+  // never a placeholder that looks like a real identity.
+  const displayName =
+    (hasProfile && profile.name) || user?.name || user?.email || "Account";
 
   return (
     <DropdownMenu>
@@ -171,8 +175,13 @@ function UserMenu() {
               {displayName}
             </p>
             <p className="truncate text-[11.5px] text-muted">
-              {profile.email || "Not signed in"}
+              {user?.email ?? "Not signed in"}
             </p>
+            {user && !user.emailVerified && (
+              <p className="mt-0.5 text-[10.5px] text-amber-300">
+                Email not confirmed
+              </p>
+            )}
           </div>
         </div>
 
@@ -198,15 +207,7 @@ function UserMenu() {
 
         <DropdownMenuSeparator />
 
-        <DropdownMenuLabel>No account system</DropdownMenuLabel>
-        <DropdownMenuItem
-          onSelect={() =>
-            toast(
-              "There is no account to sign out of",
-              "Your data is tied to an anonymous session cookie, not a login. Clear it from Settings.",
-            )
-          }
-        >
+        <DropdownMenuItem onSelect={() => void signOut()}>
           <LogOut />
           Sign out
         </DropdownMenuItem>

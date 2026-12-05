@@ -6,9 +6,9 @@
  * extraction — are only meaningful against real infrastructure, so there is
  * no in-memory fallback here by design.
  *
- *   docker run -d --name noddy-pg -e POSTGRES_PASSWORD=noddy \
- *     -e POSTGRES_USER=noddy -e POSTGRES_DB=noddy -p 5432:5432 postgres:16-alpine
- *   docker run -d --name noddy-redis -p 6379:6379 redis:7-alpine
+ *   docker run -d --name jbfinder-pg -e POSTGRES_PASSWORD=jbfinder \
+ *     -e POSTGRES_USER=jbfinder -e POSTGRES_DB=jbfinder -p 5432:5432 postgres:16-alpine
+ *   docker run -d --name jbfinder-redis -p 6379:6379 redis:7-alpine
  *   npx prisma migrate deploy
  *   npm run verify:integration
  */
@@ -278,7 +278,7 @@ async function main() {
   /* ====================================================================== */
   section("Extraction jobs are queued automatically");
 
-  const queue = new Queue("intelligence-test", { connection: redis, prefix: "noddy-test" });
+  const queue = new Queue("intelligence-test", { connection: redis, prefix: "jbfinder-test" });
   await queue.drain(true);
 
   const needing = await catalog.findNeedingExtraction(EXTRACTION_VERSION, 100);
@@ -305,7 +305,7 @@ async function main() {
       workerProcessed = result.extracted;
       return result;
     },
-    { connection: redis, concurrency: 1, prefix: "noddy-test" },
+    { connection: redis, concurrency: 1, prefix: "jbfinder-test" },
   );
 
   await new Promise<void>((resolve, reject) => {

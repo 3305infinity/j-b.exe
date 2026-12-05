@@ -25,7 +25,7 @@ import { SOURCE_CATALOG } from "@/lib/sources/catalog";
  * so namespacing goes here instead of being baked into the names. This was
  * only discovered once the queues were constructed against real Redis.
  */
-export const QUEUE_PREFIX = process.env.QUEUE_PREFIX ?? "noddy";
+export const QUEUE_PREFIX = process.env.QUEUE_PREFIX ?? "jbfinder";
 
 export const QUEUE_NAMES = {
   /** Pull listings for one source from its registered boards. */

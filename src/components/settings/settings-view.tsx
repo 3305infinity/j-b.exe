@@ -5,12 +5,14 @@ import {
   AlertTriangle,
   Bell,
   Database,
+  LogOut,
   Monitor,
   Moon,
   Palette,
   Settings as SettingsIcon,
   Sun,
   Trash2,
+  UserCircle,
 } from "lucide-react";
 
 import { useToast } from "@/components/providers/toast-provider";
@@ -18,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/checkbox";
 import { Card, CardTitle, PageHeader } from "@/components/ui/surface";
 import { useApplications } from "@/hooks/use-applications";
+import { useAuth, useSignOut } from "@/hooks/use-auth";
 import { useNotifications } from "@/hooks/use-notifications";
 import { useNotificationSettings, useProfile } from "@/hooks/use-profile";
 import { useSaved } from "@/hooks/use-saved";
@@ -63,6 +66,8 @@ export function SettingsView() {
   const { clearSaved, count: savedCount } = useSaved();
   const { applications, clearBoard } = useApplications();
   const { clearProfile, hasProfile } = useProfile();
+  const { user } = useAuth();
+  const signOut = useSignOut();
   const { clearNotifications } = useNotifications();
   const { toast } = useToast();
 
@@ -167,15 +172,37 @@ export function SettingsView() {
           </div>
         </Card>
 
+        {/* Account */}
+        <Card className="lg:col-span-2">
+          <CardTitle icon={UserCircle}>Account</CardTitle>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="truncate text-[13.5px] text-foreground">
+                {user?.email ?? "Not signed in"}
+              </p>
+              <p className="mt-0.5 text-[12px] text-muted-2">
+                {user?.emailVerified
+                  ? "Email confirmed."
+                  : "Email not confirmed yet — nothing is locked, it just proves the address is yours."}
+              </p>
+            </div>
+            <Button variant="secondary" size="sm" onClick={() => void signOut()}>
+              <LogOut />
+              Sign out
+            </Button>
+          </div>
+        </Card>
+
         {/* Data */}
         <Card className="lg:col-span-2">
           <CardTitle icon={Database}>Your data</CardTitle>
           <p className="mt-2 text-[13px] leading-relaxed text-muted">
-            Your shortlist, application board and profile are stored on the
-            server against an anonymous session cookie. There is no sign-in
-            yet, so nothing here is password-protected, and clearing this
-            browser&apos;s cookies detaches the data for good. Notification
-            preferences stay in this browser.
+            Your shortlist, application board and profile belong to your
+            account and follow you to any browser you sign in from. Nobody
+            else can read them — every request is checked against your
+            session on the server. Notification preferences are the one
+            exception: they stay in this browser, because nothing delivers
+            notifications yet.
           </p>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -267,9 +294,9 @@ export function SettingsView() {
       </div>
 
       <p className="text-[12px] leading-relaxed text-muted-2">
-        No account system yet — a session cookie stands in for sign-in, which
-        means your data is tied to this browser rather than to you. Listings
-        come from public job boards and link back to the original postings.
+        Listings come from public job boards and link back to the original
+        postings. Applying always happens on the employer&apos;s own site —
+        we never submit anything on your behalf.
       </p>
     </div>
   );

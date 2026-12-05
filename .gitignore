@@ -41,3 +41,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local server logs written by the verification suites.
+/tmp/
+# Server logs written by verify:auth and verify:frontend.
+/tmp/*.log
+
+# Local server logs written by the HTTP verification suites.
+tmp/
