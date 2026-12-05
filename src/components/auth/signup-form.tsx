@@ -69,7 +69,7 @@ export function SignupForm() {
     if (failure) {
       setError(
         failure.status === 429
-          ? "Too many sign-ups from here. Try again in an hour."
+          ? "Too many sign-ups from this network. Try again in an hour."
           : authErrorMessage(failure),
       );
       setBusy(false);

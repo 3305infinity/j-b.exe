@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { VerifyEmailBanner } from "@/components/auth/verify-banner";
+import { ProfileCompletionCard } from "@/components/profile/completion-card";
 import { AlertTriangle, Check, Plus, RotateCcw, Save, User, X } from "lucide-react";
 
 import { useToast } from "@/components/providers/toast-provider";
@@ -440,6 +441,8 @@ export function ProfileView() {
 
         {/* Preferences */}
         <aside className="space-y-5">
+          <ProfileCompletionCard />
+
           <Card>
             <CardTitle>What you&apos;re looking for</CardTitle>
 

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import useSWR from "swr";
 import { VerifyEmailBanner } from "@/components/auth/verify-banner";
+import { ProfileCompletionCard } from "@/components/profile/completion-card";
 import {
   ArrowRight,
   Bookmark,
@@ -95,7 +96,7 @@ function DeadlineRow({ job }: { job: JobCard }) {
 }
 
 export function DashboardView() {
-  const { profile, hasProfile } = useProfile();
+  const { profile, hasProfile, needsOnboarding } = useProfile();
   const { items: savedItems, count: savedCount } = useSaved();
   const { applications, countByStage } = useApplications();
 
@@ -272,17 +273,20 @@ export function DashboardView() {
 
         {/* Right column */}
         <div className="space-y-5">
-          {!hasProfile && (
+          {needsOnboarding ? (
             <Card>
-              <CardTitle icon={UserPen}>Set up your profile</CardTitle>
+              <CardTitle icon={UserPen}>Finish setting up</CardTitle>
               <p className="mt-3 text-[13px] leading-relaxed text-muted">
-                Adding your graduation year, branch and skills lets Discover
-                filter to what you&apos;re actually eligible for.
+                Three short steps, all skippable. Telling us your batch,
+                branch and CGPA is what turns &ldquo;can&rsquo;t tell&rdquo;
+                into a real eligibility answer.
               </p>
               <Button size="sm" className="mt-4 w-full" asChild>
-                <Link href="/profile">Add your details</Link>
+                <Link href="/onboarding?next=/dashboard">Set up my profile</Link>
               </Button>
             </Card>
+          ) : (
+            <ProfileCompletionCard variant="compact" />
           )}
 
           <Card>

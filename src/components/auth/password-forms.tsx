@@ -41,8 +41,10 @@ export function ForgotPasswordForm() {
 
     setBusy(false);
 
-    if (failure && failure.status === 429) {
-      setError("Too many requests. Wait fifteen minutes and try again.");
+    // A server failure must not be reported as "check your email" — the
+    // user would wait for a message that was never generated.
+    if (failure && (failure.status === 429 || failure.status >= 500)) {
+      setError(authErrorMessage(failure));
       return;
     }
 

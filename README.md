@@ -40,13 +40,13 @@ npm run verify:all          # the three above, no infrastructure needed
 # Real infrastructure. Needs DATABASE_URL + REDIS_URL; no in-memory fallback.
 npm run verify:integration  # 65 checks against real PostgreSQL + Redis
 npm run verify:e2e          # the 9-stage journey, incl. a live ATS
-npm run verify:auth         # 74 checks: auth, isolation, rate limits
-npm run verify:frontend     # 57 checks: the user journey over real HTTP
+npm run verify:auth         # auth, isolation, CSRF, rate limits
+npm run verify:journey      # the critical user journey, start to finish
 npm run verify:groq         # the Groq provider; SKIPPED without GROQ_API_KEY
-npm run verify:real         # integration + e2e + auth + frontend
+npm run verify:real         # integration + e2e + auth + journey
 ```
 
-`verify:auth` and `verify:frontend` drive the running app over HTTP, so
+`verify:auth` and `verify:journey` drive the running app over HTTP, so
 build and start it first. Both legitimately create accounts, which the
 production rate limits would throttle, so raise the ceilings on a test host —
 throttling cannot be switched off, only loosened:
@@ -58,10 +58,17 @@ npm run ingest              # the catalog must have listings
 AUTH_SIGNUP_MAX=100 AUTH_SIGNIN_MAX=20 AUTH_RESET_MAX=50   BETTER_AUTH_URL=http://localhost:3000   npm start > ./tmp/server.log 2>&1 &
 
 APP_URL=http://localhost:3000 AUTH_SIGNIN_MAX=20   AUTH_LOG_FILE=./tmp/server.log npm run verify:auth
-APP_URL=http://localhost:3000 npm run verify:frontend
+APP_URL=http://localhost:3000 npm run verify:journey
 ```
 
-`AUTH_LOG_FILE` is what lets the suite drive email verification and password
+`verify:journey` walks one person through the whole product — sign up,
+onboard, explore real listings, filter, open a job, check eligibility, save
+it, follow the employer's link, track the application, sign back in and find
+everything still there. It is one walkthrough rather than a battery of
+assertions: the exhaustive security checks live in `verify:auth`, and
+repeating them would be noise.
+
+`AUTH_LOG_FILE` is what lets the auth suite drive email verification and password
 reset end to end: this build has no mail provider, so those links are printed
 to the server log, and the suite reads them back and follows them. Without it
 those three checks report as skipped rather than quietly passing.
@@ -462,6 +469,22 @@ than an error message.
 **Chart colours are validated, not chosen by eye.** The categorical pair passes
 lightness-band, chroma-floor, colour-vision-deficiency separation and contrast
 checks against each mode's surface. Dark mode has its own validated steps.
+
+## Troubleshooting
+
+**Every page returns 500 and sign-in says the server returned 500.** A dev
+server left running from before a migration caches its schema check at
+startup, so it keeps reporting tables that now exist as missing. Its log says
+`BetterAuthError: Prisma schema mismatch`. Restart it:
+
+```bash
+# Next prints the PID when you try to start a second one.
+taskkill /PID <pid> /F     # Windows
+kill <pid>                 # macOS / Linux
+npm run dev
+```
+
+Always restart `next dev` after `prisma migrate deploy`.
 
 ## Known gaps
 

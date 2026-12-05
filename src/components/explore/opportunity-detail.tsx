@@ -8,7 +8,6 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
-  ExternalLink,
   FileText,
   GraduationCap,
   Info,
@@ -25,6 +24,7 @@ import {
 
 import { useToast } from "@/components/providers/toast-provider";
 import { EligibilityPanel } from "@/components/explore/eligibility-panel";
+import { ApplyAction } from "@/components/explore/apply-action";
 import { JobCard } from "@/components/explore/job-card";
 import { Button } from "@/components/ui/button";
 import { OrgMark } from "@/components/ui/opportunity-card";
@@ -403,16 +403,12 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
 
         {/* Actions */}
         <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-5">
-          <Button asChild>
-            <a
-              href={job.applicationUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {applyLabel} on {primarySource?.sourceId ?? "the source site"}
-              <ExternalLink />
-            </a>
-          </Button>
+          <ApplyAction
+            size="md"
+            jobId={job.id}
+            applicationUrl={job.applicationUrl}
+            label={`${applyLabel} on ${primarySource?.sourceId ?? "the source site"}`}
+          />
 
           <Button variant="secondary" onClick={onSave} disabled={busy === "save"}>
             <Bookmark className={cn(saved && "fill-current")} />

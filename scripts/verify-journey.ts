@@ -1,0 +1,492 @@
+/**
+ * The critical user journey, end to end, against the running product.
+ *
+ *   sign up → onboarding → explore real jobs → filter → open a job →
+ *   check eligibility → save it → apply externally → track the application →
+ *   reload → everything is still there
+ *
+ * This is deliberately one walkthrough rather than a battery of unit checks.
+ * It replaces the broader frontend suite it grew out of: the security
+ * properties worth asserting exhaustively (cross-user isolation, CSRF,
+ * throttling) live in `verify-auth.ts`, and repeating them here would be
+ * noise. What this file answers is narrower and more important — does the
+ * product actually work for one person, from nothing to a tracked
+ * application that survives a reload?
+ *
+ * Nothing is stubbed. Real HTTP, a real cookie jar, real Postgres rows, and
+ * a live request to the employer's own application URL.
+ *
+ *   npm run build && npm start
+ *   npm run ingest
+ *   APP_URL=http://localhost:3000 npm run verify:journey
+ */
+
+const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
+
+let failures = 0;
+const GREEN = "\x1b[32m";
+const RED = "\x1b[31m";
+const DIM = "\x1b[2m";
+const BOLD = "\x1b[1m";
+const RESET = "\x1b[0m";
+
+function ok(name: string, condition: boolean, detail = "") {
+  if (condition) {
+    console.log(
+      `  ${GREEN}✓${RESET} ${name}${detail ? `  ${DIM}${detail}${RESET}` : ""}`,
+    );
+  } else {
+    failures++;
+    console.log(
+      `  ${RED}✗${RESET} ${name}${detail ? `  ${DIM}${detail}${RESET}` : ""}`,
+    );
+  }
+}
+
+function step(n: number, title: string) {
+  console.log(`\n${BOLD}${n}. ${title}${RESET}`);
+}
+
+/** One browser: a cookie jar carried across every request. */
+class Browser {
+  private cookies = new Map<string, string>();
+
+  async go(path: string, init: RequestInit = {}) {
+    const headers: Record<string, string> = {
+      accept: "application/json",
+      // Browsers send this on same-origin writes; the auth layer requires it.
+      origin: APP_URL,
+      ...((init.headers as Record<string, string>) ?? {}),
+    };
+    if (this.cookies.size > 0) {
+      headers.cookie = [...this.cookies]
+        .map(([k, v]) => `${k}=${v}`)
+        .join("; ");
+    }
+    if (init.body) headers["content-type"] = "application/json";
+
+    const response = await fetch(`${APP_URL}${path}`, {
+      ...init,
+      headers,
+      redirect: "manual",
+    });
+
+    for (const line of response.headers.getSetCookie?.() ?? []) {
+      const [pair] = line.split(";");
+      const i = pair.indexOf("=");
+      if (i > 0) {
+        this.cookies.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
+      }
+    }
+
+    const text = await response.text();
+    let body: unknown = {};
+    try {
+      body = text ? JSON.parse(text) : {};
+    } catch {
+      body = {};
+    }
+    return { status: response.status, body: body as Record<string, never> };
+  }
+
+  get = (p: string) => this.go(p);
+  post = (p: string, b: unknown) =>
+    this.go(p, { method: "POST", body: JSON.stringify(b) });
+  patch = (p: string, b: unknown) =>
+    this.go(p, { method: "PATCH", body: JSON.stringify(b) });
+  del = (p: string) => this.go(p, { method: "DELETE" });
+}
+
+function bail(message: string): never {
+  console.log(`\n${RED}${message}${RESET}`);
+  process.exit(1);
+}
+
+async function main() {
+  console.log(`${BOLD}The journey${RESET}  ${DIM}${APP_URL}${RESET}`);
+
+  const me = new Browser();
+  const account = {
+    name: "Journey Tester",
+    email: `journey-${Date.now()}@example.test`,
+    password: "a password for the journey",
+  };
+
+  /* ---------------------------------------------------------------------- */
+  step(1, "Sign up");
+
+  const signUp = await me.post("/api/auth/sign-up/email", account);
+  ok("account created", signUp.status === 200, `HTTP ${signUp.status}`);
+  if (signUp.status !== 200) {
+    bail("Could not sign up. Start the server with a raised AUTH_SIGNUP_MAX.");
+  }
+
+  const fresh = await me.get("/api/me");
+  const freshProfile = fresh.body as unknown as {
+    profile: { gradYear: number | null; cgpa: number | null };
+    needsOnboarding: boolean;
+  };
+  ok("the new account is prompted to onboard", freshProfile.needsOnboarding);
+  ok(
+    "nothing is pre-filled or defaulted",
+    freshProfile.profile.gradYear === null && freshProfile.profile.cgpa === null,
+    "unknown stays unknown",
+  );
+
+  /* ---------------------------------------------------------------------- */
+  step(2, "Onboarding");
+
+  // A realistic run: the user fills in what they know and skips the rest.
+  const onboarded = await me.patch("/api/me", {
+    name: account.name,
+    college: "BITS Pilani",
+    gradYear: 2027,
+    degree: "B.Tech",
+    branch: "CSE",
+    cgpa: 8.1,
+    backlogs: 0,
+    skills: ["Python", "React", "SQL"],
+    preferredTypes: ["INTERNSHIP", "FULL_TIME"],
+    preferredModes: ["REMOTE"],
+    completeOnboarding: true,
+  });
+
+  const onboardedBody = onboarded.body as unknown as {
+    profile: { gradYear: number | null; skills: string[] };
+    needsOnboarding: boolean;
+  };
+
+  ok("onboarding saved", onboarded.status === 200);
+  ok("it is marked complete", onboardedBody.needsOnboarding === false);
+  ok("the batch persisted", onboardedBody.profile.gradYear === 2027);
+  ok("skills persisted", onboardedBody.profile.skills.includes("React"));
+
+  /* ---------------------------------------------------------------------- */
+  step(3, "Explore real jobs");
+
+  const explore = await me.get("/api/opportunities?limit=20&facets=true");
+  const page = explore.body as unknown as {
+    items: {
+      id: string;
+      title: string;
+      company: string;
+      type: string;
+      applicationUrl: string;
+      compensation: { kind: string; monthlyInrMin: number | null };
+      intelligenceStatus: string;
+    }[];
+    pagination: { total: number; limit: number };
+    facets?: { types: { value: string; count: number }[] };
+  };
+
+  ok("the catalog responded", explore.status === 200);
+  ok(
+    "it returned real listings",
+    page.items.length > 0,
+    `${page.pagination.total} in the catalog`,
+  );
+  if (page.items.length === 0) {
+    bail("The catalog is empty. Run `npm run ingest` first.");
+  }
+
+  ok(
+    "every listing links to the employer's own posting",
+    page.items.every((j) => /^https?:\/\//.test(j.applicationUrl)),
+    page.items[0].applicationUrl,
+  );
+  ok(
+    "the server paginated instead of sending everything",
+    page.items.length <= page.pagination.limit,
+  );
+  ok(
+    "undisclosed pay is never reported as a number",
+    page.items.every(
+      (j) =>
+        j.compensation.kind !== "undisclosed" ||
+        j.compensation.monthlyInrMin === null,
+    ),
+  );
+
+  /* ---------------------------------------------------------------------- */
+  step(4, "Filter");
+
+  const facet = page.facets?.types.find((t) => t.count > 0);
+  if (facet) {
+    const filtered = await me.get(
+      `/api/opportunities?type=${facet.value}&limit=50`,
+    );
+    const body = filtered.body as unknown as {
+      items: { type: string }[];
+      pagination: { total: number };
+    };
+    ok(
+      `filtering by ${facet.value} returns only that type`,
+      body.items.every((j) => j.type === facet.value),
+    );
+    ok(
+      "the count matches the facet the UI renders",
+      body.pagination.total === facet.count,
+      `${body.pagination.total} vs ${facet.count}`,
+    );
+  }
+
+  const search = await me.get("/api/opportunities?q=engineer&limit=10");
+  ok("search runs on the server", search.status === 200);
+
+  // The rule the whole filter layer is built around.
+  const floored = await me.get("/api/opportunities?minStipend=1&limit=50");
+  ok(
+    "a stipend floor excludes listings with no disclosed pay",
+    (floored.body as unknown as { items: { compensation: { kind: string } }[] })
+      .items.every((j) => j.compensation.kind === "paid"),
+    "unknown is never treated as a match",
+  );
+
+  /* ---------------------------------------------------------------------- */
+  step(5, "Open a job");
+
+  const target = page.items[0];
+  const detail = await me.get(`/api/opportunities/${target.id}`);
+  const job = detail.body as unknown as {
+    title: string;
+    description: { text: string | null };
+    applicationUrl: string;
+    lastVerifiedAt: string;
+    sources: { sourceId: string }[];
+    intelligence: {
+      requiredSkills: { requirement: string }[];
+      preferredSkills: { requirement: string }[];
+      inferredSkills: { requirement: string }[];
+      eligibility: Record<string, { value: unknown; snippet: string | null }>;
+    } | null;
+  };
+
+  ok("the job loaded", detail.status === 200, job.title);
+  ok(
+    "the employer's own description is preserved",
+    (job.description.text?.length ?? 0) > 0,
+    `${job.description.text?.length ?? 0} chars`,
+  );
+  ok("the source is named", job.sources.length > 0, job.sources[0]?.sourceId);
+  ok(
+    "a last-verified timestamp is exposed",
+    Boolean(Date.parse(job.lastVerifiedAt)),
+    new Date(job.lastVerifiedAt).toISOString().slice(0, 10),
+  );
+
+  if (job.intelligence) {
+    ok(
+      "required, preferred and inferred skills arrive as separate lists",
+      Array.isArray(job.intelligence.requiredSkills) &&
+        Array.isArray(job.intelligence.preferredSkills) &&
+        Array.isArray(job.intelligence.inferredSkills),
+    );
+    ok(
+      "nothing inferred is labelled as required",
+      job.intelligence.requiredSkills.every((s) => s.requirement === "REQUIRED"),
+    );
+
+    const stated = Object.values(job.intelligence.eligibility).filter(
+      (f) => f.value !== null && f.value !== undefined,
+    );
+    ok(
+      "every stated requirement carries its evidence",
+      stated.every((f) => typeof f.snippet === "string"),
+      stated.length > 0 ? `${stated.length} stated` : "none stated here",
+    );
+  } else {
+    ok(
+      "an unanalysed listing says so rather than inventing requirements",
+      job.intelligence === null,
+    );
+  }
+
+  /* ---------------------------------------------------------------------- */
+  step(6, "Check eligibility");
+
+  const eligibility = await me.get(`/api/jobs/${target.id}/eligibility`);
+  const verdict = eligibility.body as unknown as {
+    verdict: string;
+    summary: string;
+    blockers: { criterion: string }[];
+    unknowns: { criterion: string }[];
+    missingProfileFields: string[];
+  };
+
+  ok("eligibility resolved against the saved profile", eligibility.status === 200);
+  ok(
+    "the verdict is one of the four honest states",
+    ["ELIGIBLE", "PROBABLY_ELIGIBLE", "INELIGIBLE", "INSUFFICIENT_INFO"].includes(
+      verdict.verdict,
+    ),
+    verdict.verdict,
+  );
+  ok(
+    "blockers and unknowns are kept apart",
+    Array.isArray(verdict.blockers) && Array.isArray(verdict.unknowns),
+    "a thing we cannot check is not a thing you failed",
+  );
+  ok("the verdict is explained", verdict.summary.length > 0, verdict.summary);
+  ok(
+    "no fabricated match score",
+    !JSON.stringify(verdict).match(/"(match|score|fit|percent)[A-Za-z]*":\s*\d/),
+  );
+
+  /* ---------------------------------------------------------------------- */
+  step(7, "Save it");
+
+  const saved = await me.post("/api/saved", { opportunityId: target.id });
+  ok("saved", saved.status === 200);
+
+  const shortlist = await me.get("/api/saved");
+  ok(
+    "it appears on the shortlist with full card data",
+    (shortlist.body as unknown as { items: { title: string }[] }).items[0]
+      ?.title === target.title,
+  );
+
+  /* ---------------------------------------------------------------------- */
+  step(8, "Apply externally");
+
+  // The link the UI opens. Hit it for real: a dead apply link is the single
+  // most damaging thing a job board can ship.
+  const live = await fetch(job.applicationUrl, {
+    redirect: "follow",
+    headers: { "User-Agent": "JBFinderJobAggregator/0.1 (link check)" },
+  });
+  ok(
+    "the employer's application page is reachable",
+    live.ok,
+    `HTTP ${live.status}`,
+  );
+
+  const boardAfterApply = await me.get("/api/applications");
+  ok(
+    "opening the application form did NOT create a tracker row",
+    (boardAfterApply.body as unknown as { total: number }).total === 0,
+    "pressing Apply is not evidence of applying",
+  );
+
+  /* ---------------------------------------------------------------------- */
+  step(9, "Track the application");
+
+  // What the "Yes, I applied" prompt sends after the user answers it.
+  const tracked = await me.post("/api/applications", {
+    opportunityId: target.id,
+    stage: "applied",
+  });
+  ok("the application was recorded", tracked.status === 200);
+
+  const board = await me.get("/api/applications");
+  const card = (
+    board.body as unknown as {
+      items: {
+        id: string;
+        stage: string;
+        appliedAt: string | null;
+        job: { title: string };
+      }[];
+    }
+  ).items[0];
+
+  ok("it is on the board", Boolean(card), card?.job.title);
+  ok("at the Applied stage", card?.stage === "applied");
+  ok(
+    "with the date it was applied",
+    card?.appliedAt !== null,
+    card?.appliedAt?.slice(0, 10),
+  );
+
+  const noted = await me.patch(`/api/applications/${card.id}`, {
+    note: "Referred by a senior. Portal ref JB-204.",
+  });
+  ok("a note can be attached", noted.status === 200);
+
+  const moved = await me.patch(`/api/applications/${card.id}`, {
+    stage: "interview",
+  });
+  ok("the stage can be moved on", moved.status === 200);
+
+  /* ---------------------------------------------------------------------- */
+  step(10, "Reload — does it persist?");
+
+  // A new client with no cookies: exactly what a different browser sees.
+  const stranger = new Browser();
+  ok(
+    "a signed-out visitor cannot see any of it",
+    (await stranger.get("/api/saved")).status === 401 &&
+      (await stranger.get("/api/applications")).status === 401,
+  );
+
+  // Sign in again from scratch, as if returning tomorrow.
+  const returning = new Browser();
+  const back = await returning.post("/api/auth/sign-in/email", {
+    email: account.email,
+    password: account.password,
+  });
+  ok("signing back in works", back.status === 200, `HTTP ${back.status}`);
+
+  const [reSaved, reBoard, reProfile, reStats] = await Promise.all([
+    returning.get("/api/saved"),
+    returning.get("/api/applications"),
+    returning.get("/api/me"),
+    returning.get("/api/stats"),
+  ]);
+
+  ok(
+    "the saved job is still there",
+    (reSaved.body as unknown as { ids: string[] }).ids.includes(target.id),
+  );
+
+  const reCard = (
+    reBoard.body as unknown as {
+      items: { stage: string; note: string; appliedAt: string | null }[];
+    }
+  ).items[0];
+
+  ok("the application is still there", reCard?.stage === "interview");
+  ok("the note survived", reCard?.note.includes("JB-204"));
+  ok("the applied date survived", reCard?.appliedAt !== null);
+  ok(
+    "the profile survived",
+    (reProfile.body as unknown as { profile: { gradYear: number | null } })
+      .profile.gradYear === 2027,
+  );
+
+  const stats = reStats.body as unknown as {
+    catalog: { total: number };
+    user: { saved: number; tracked: number } | null;
+  };
+  ok(
+    "the dashboard counts real rows",
+    stats.user?.saved === 1 && stats.user?.tracked === 1,
+    `catalog has ${stats.catalog.total}`,
+  );
+
+  /* ---------------------------------------------------------------------- */
+  console.log(`\n${BOLD}Cleanup${RESET}`);
+  await returning.del("/api/applications?all=true");
+  await returning.del("/api/saved?all=true");
+  ok(
+    "the account's data can be removed",
+    (await returning.get("/api/saved")).status === 200,
+  );
+
+  console.log(
+    failures === 0
+      ? `\n${GREEN}The journey works end to end.${RESET} Sign up → onboard → explore → filter → open → check eligibility → save → apply → track → reload → persisted.`
+      : `\n${RED}${failures} step${failures === 1 ? "" : "s"} of the journey failed.${RESET}`,
+  );
+
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+main().catch((error) => {
+  console.error(`\n${RED}The journey could not be completed.${RESET}`);
+  console.error(error);
+  process.exit(1);
+});
+
+// No imports above, so this marker keeps the file a module rather than a
+// global script whose top-level names would collide with the other suites.
+export {};

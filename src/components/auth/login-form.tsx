@@ -52,11 +52,7 @@ export function LoginForm() {
     const { error: failure } = await signIn.email({ email, password });
 
     if (failure) {
-      setError(
-        failure.status === 429
-          ? "Too many attempts. Wait a minute and try again."
-          : authErrorMessage(failure),
-      );
+      setError(authErrorMessage(failure));
       setBusy(false);
       return;
     }

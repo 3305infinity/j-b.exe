@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   Bookmark,
   Clock,
-  ExternalLink,
   GraduationCap,
   KanbanSquare,
   MapPin,
@@ -13,6 +12,7 @@ import {
   Wallet,
 } from "lucide-react";
 
+import { ApplyAction } from "@/components/explore/apply-action";
 import { useToast } from "@/components/providers/toast-provider";
 import { Button } from "@/components/ui/button";
 import { OrgMark } from "@/components/ui/opportunity-card";
@@ -241,12 +241,11 @@ export function JobCard({ job }: { job: JobCardData }) {
 
           {/* Actions */}
           <div className="relative z-10 mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
-            <Button size="sm" asChild>
-              <a href={job.applicationUrl} target="_blank" rel="noopener noreferrer">
-                Apply on {job.sources[0] ?? "source"}
-                <ExternalLink />
-              </a>
-            </Button>
+            <ApplyAction
+              jobId={job.id}
+              applicationUrl={job.applicationUrl}
+              label={`${meta?.applyLabel ?? "Apply"} on ${job.sources[0] ?? "source"}`}
+            />
 
             <Button size="sm" variant="secondary" asChild>
               <Link href={`/opportunities/${job.id}`}>View details</Link>

@@ -28,15 +28,41 @@ export const {
 /**
  * Turns a Better Auth error into something worth showing a person.
  *
- * Sign-in failures are deliberately vague. "No account with that email"
- * tells an attacker which addresses are registered, so a wrong password and
- * an unknown account produce the same sentence.
+ * Two different failures used to collapse into one unhelpful sentence:
+ * "your credentials are wrong" and "the server fell over". They need
+ * opposite responses from the user — retype the password, versus go and
+ * restart the thing — so they are now told apart by status before the error
+ * code is consulted at all. A 500 with an empty body, which is exactly what
+ * a crashed dev server returns, used to read as "Something went wrong.
+ * Please try again", and retrying forever was the worst possible advice.
+ *
+ * Credential failures stay deliberately vague in the other direction: "no
+ * account with that email" tells an attacker which addresses are registered,
+ * so a wrong password and an unknown account produce the same sentence.
  */
 export function authErrorMessage(
-  error: { code?: string; message?: string } | null | undefined,
+  error: { code?: string; message?: string; status?: number } | null | undefined,
   fallback = "Something went wrong. Please try again.",
 ): string {
   if (!error) return fallback;
+
+  // Transport and server failures first: the code is usually absent here.
+  if (error.status !== undefined) {
+    if (error.status === 0) {
+      return "Couldn't reach the server. Check your connection and try again.";
+    }
+    if (error.status === 429) {
+      return "Too many attempts. Wait a minute and try again.";
+    }
+    if (error.status === 403) {
+      return "That request was blocked. Reload the page and try again.";
+    }
+    if (error.status >= 500) {
+      return process.env.NODE_ENV === "development"
+        ? `The server returned ${error.status}. If this is your dev server, restart it — a stale one left running after a schema change fails every request.`
+        : "The server is having trouble right now. Please try again shortly.";
+    }
+  }
 
   switch (error.code) {
     case "INVALID_EMAIL_OR_PASSWORD":
