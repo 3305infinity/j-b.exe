@@ -62,7 +62,7 @@ export function SettingsView() {
   const { settings, toggle, resetSettings } = useNotificationSettings();
   const { clearSaved, count: savedCount } = useSaved();
   const { applications, clearBoard } = useApplications();
-  const { clearProfile } = useProfile();
+  const { clearProfile, hasProfile } = useProfile();
   const { clearNotifications } = useNotifications();
   const { toast } = useToast();
 
@@ -170,10 +170,12 @@ export function SettingsView() {
         {/* Data */}
         <Card className="lg:col-span-2">
           <CardTitle icon={Database}>Your data</CardTitle>
-          <p className="mt-2 text-[13px] text-muted">
-            Everything this app stores lives in your browser&apos;s
-            localStorage. There is no server, no account and nothing leaves this
-            device.
+          <p className="mt-2 text-[13px] leading-relaxed text-muted">
+            Your shortlist, application board and profile are stored on the
+            server against an anonymous session cookie. There is no sign-in
+            yet, so nothing here is password-protected, and clearing this
+            browser&apos;s cookies detaches the data for good. Notification
+            preferences stay in this browser.
           </p>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -190,8 +192,10 @@ export function SettingsView() {
               </p>
             </div>
             <div className="rounded-xl border border-line bg-foreground/[0.02] p-3.5">
-              <p className="text-[11.5px] text-muted-2">Storage keys</p>
-              <p className="mt-1 text-[20px] font-bold text-foreground">5</p>
+              <p className="text-[11.5px] text-muted-2">Profile</p>
+              <p className="mt-1 text-[20px] font-bold text-foreground">
+                {hasProfile ? "Set" : "Empty"}
+              </p>
             </div>
           </div>
 
@@ -262,8 +266,10 @@ export function SettingsView() {
         </Card>
       </div>
 
-      <p className="text-[12px] text-muted-2">
-        Demo build — no account system, no backend, no data collection.
+      <p className="text-[12px] leading-relaxed text-muted-2">
+        No account system yet — a session cookie stands in for sign-in, which
+        means your data is tied to this browser rather than to you. Listings
+        come from public job boards and link back to the original postings.
       </p>
     </div>
   );

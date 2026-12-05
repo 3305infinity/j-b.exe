@@ -1,29 +1,91 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
+import useSWR from "swr";
 
-import { createPersistentStore, useStore } from "@/hooks/create-store";
+import { fetcher, mutateJson, type SavedResponse } from "@/lib/api";
 
 /**
- * Bookmarked opportunity ids. Persisted to localStorage only — there is no
- * backend in this build and nothing is submitted anywhere.
+ * Bookmarked jobs, persisted in Postgres against the visitor's session.
+ *
+ * Toggling is optimistic so the badge responds instantly, but a failed
+ * request rolls the change back — the UI must never keep claiming something
+ * that did not actually happen.
  */
-const store = createPersistentStore<string[]>("noddy-saved", [], (v) =>
-  Array.isArray(v),
-);
+const KEY = "/api/saved";
 
 export function useSaved() {
-  const saved = useStore(store);
+  const { data, error, isLoading, mutate } = useSWR<SavedResponse>(KEY, fetcher, {
+    revalidateOnFocus: false,
+    // Two cards saving in one view should not fire two identical reads.
+    dedupingInterval: 2_000,
+  });
 
-  const toggleSaved = useCallback((id: string) => {
-    store.set((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev],
+  // Stable identity, so the callbacks below are not rebuilt every render.
+  const ids = useMemo(() => data?.ids ?? [], [data]);
+  const items = useMemo(() => data?.items ?? [], [data]);
+
+  const isSaved = useCallback((id: string) => ids.includes(id), [ids]);
+
+  const toggleSaved = useCallback(
+    async (opportunityId: string) => {
+      const currentlySaved = ids.includes(opportunityId);
+
+      const optimistic: SavedResponse = {
+        items: currentlySaved
+          ? (data?.items ?? []).filter((i) => i.id !== opportunityId)
+          : (data?.items ?? []),
+        ids: currentlySaved
+          ? ids.filter((i) => i !== opportunityId)
+          : [opportunityId, ...ids],
+        total: currentlySaved
+          ? Math.max(0, (data?.total ?? 1) - 1)
+          : (data?.total ?? 0) + 1,
+      };
+
+      await mutate(
+        async () => {
+          if (currentlySaved) {
+            await mutateJson(
+              `${KEY}?opportunityId=${encodeURIComponent(opportunityId)}`,
+              "DELETE",
+            );
+          } else {
+            await mutateJson(KEY, "POST", { opportunityId });
+          }
+          // Re-read so the list reflects the server, including savedAt
+          // timestamps the optimistic value could not know.
+          return fetcher<SavedResponse>(KEY);
+        },
+        { optimisticData: optimistic, rollbackOnError: true, revalidate: false },
+      );
+    },
+    [data, ids, mutate],
+  );
+
+  const clearSaved = useCallback(async () => {
+    await mutate(
+      async () => {
+        await mutateJson(`${KEY}?all=true`, "DELETE");
+        return fetcher<SavedResponse>(KEY);
+      },
+      {
+        optimisticData: { items: [], ids: [], total: 0 },
+        rollbackOnError: true,
+        revalidate: false,
+      },
     );
-  }, []);
+  }, [mutate]);
 
-  const isSaved = useCallback((id: string) => saved.includes(id), [saved]);
-
-  const clearSaved = useCallback(() => store.reset(), []);
-
-  return { saved, isSaved, toggleSaved, clearSaved, count: saved.length };
+  return {
+    saved: ids,
+    items,
+    count: data?.total ?? 0,
+    isSaved,
+    toggleSaved,
+    clearSaved,
+    isLoading,
+    error: error as Error | undefined,
+    refresh: () => mutate(),
+  };
 }

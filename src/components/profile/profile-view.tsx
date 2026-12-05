@@ -1,14 +1,22 @@
 "use client";
 
 import * as React from "react";
-import { Check, Plus, RotateCcw, Save, User, X } from "lucide-react";
+import { AlertTriangle, Check, Plus, RotateCcw, Save, User, X } from "lucide-react";
 
 import { useToast } from "@/components/providers/toast-provider";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
-import { Avatar, Card, CardTitle, PageHeader } from "@/components/ui/surface";
+import {
+  Avatar,
+  Card,
+  CardTitle,
+  EmptyState,
+  PageHeader,
+} from "@/components/ui/surface";
 import { useResetOnChange } from "@/hooks/use-debounced-field";
 import { useProfile } from "@/hooks/use-profile";
+import type { UserProfile } from "@/lib/api";
+import { toDbEnum } from "@/lib/enums";
 import {
   BRANCHES,
   DEGREES,
@@ -18,51 +26,100 @@ import {
   STIPEND_MAX,
   TYPES,
 } from "@/lib/taxonomy";
-import type { OpportunityType, Profile, WorkMode } from "@/lib/types";
 import { cn, formatInr } from "@/lib/utils";
 
+/**
+ * The visitor's profile.
+ *
+ * Unset fields stay null all the way to the database. That matters most for
+ * `gradYear`: the eligibility engine treats a missing graduation year as
+ * insufficient information rather than a pass, so defaulting it to a number
+ * here would quietly tell people they qualify for batches they do not.
+ */
 export function ProfileView() {
-  const { profile, updateProfile, clearProfile } = useProfile();
+  const { profile, updateProfile, clearProfile, isLoading, error } =
+    useProfile();
   const { toast } = useToast();
 
-  const [draft, setDraft] = React.useState<Profile>(profile);
+  const [draft, setDraft] = React.useState<UserProfile>(profile);
+  const [saving, setSaving] = React.useState(false);
 
-  // Re-sync when the store is reset from elsewhere.
-  const storeKey = JSON.stringify(profile);
-  useResetOnChange(storeKey, () => setDraft(profile));
+  // Re-sync when the server copy changes (first load, reset, another tab).
+  const serverKey = JSON.stringify(profile);
+  useResetOnChange(serverKey, () => setDraft(profile));
 
-  const dirty = JSON.stringify(draft) !== storeKey;
+  const dirty = JSON.stringify(draft) !== serverKey;
 
-  const set = <K extends keyof Profile>(key: K, value: Profile[K]) =>
+  const set = <K extends keyof UserProfile>(key: K, value: UserProfile[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
 
-  const toggleIn = <T,>(arr: T[], value: T): T[] =>
+  /** Empty text means "not set", which is null — not an empty string. */
+  const setText = (key: keyof UserProfile, value: string) =>
+    set(key, (value.trim() === "" ? null : value) as never);
+
+  const toggleIn = (arr: string[], value: string): string[] =>
     arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value];
 
-  function save() {
-    updateProfile(draft);
-    toast(
-      "Profile saved",
-      "Stored in your browser. No account exists in this demo build.",
+  async function save() {
+    setSaving(true);
+    try {
+      await updateProfile(draft);
+      toast("Profile saved", "Stored against this browser's session.");
+    } catch (e) {
+      toast(
+        "Could not save your profile",
+        e instanceof Error ? e.message : "Please try again.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function onClear() {
+    try {
+      await clearProfile();
+      toast("Profile cleared", "All fields are back to empty.");
+    } catch (e) {
+      toast(
+        "Could not clear your profile",
+        e instanceof Error ? e.message : "Please try again.",
+      );
+    }
+  }
+
+  if (error) {
+    return (
+      <div className="space-y-6">
+        <PageHeader icon={User} title="Profile" />
+        <EmptyState
+          icon={AlertTriangle}
+          title="Could not load your profile"
+          description={error.message}
+        />
+      </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className={cn("space-y-6", isLoading && "opacity-60")}>
       <PageHeader
         icon={User}
         title="Profile"
-        description="Your details and what you want to see. Used to tailor matches."
+        description="Your details and what you want to see."
         action={
           <div className="flex gap-2">
             {dirty && (
-              <Button variant="ghost" size="sm" onClick={() => setDraft(profile)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setDraft(profile)}
+              >
                 Discard
               </Button>
             )}
-            <Button size="sm" onClick={save} disabled={!dirty}>
+            <Button size="sm" onClick={save} disabled={!dirty || saving}>
               <Save />
-              {dirty ? "Save changes" : "Saved"}
+              {saving ? "Saving…" : dirty ? "Save changes" : "Saved"}
             </Button>
           </div>
         }
@@ -87,7 +144,9 @@ export function ProfileView() {
 
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               <div>
-                <Label className="mb-1.5" htmlFor="p-name">Full name</Label>
+                <Label className="mb-1.5" htmlFor="p-name">
+                  Full name
+                </Label>
                 <Input
                   id="p-name"
                   value={draft.name}
@@ -95,46 +154,56 @@ export function ProfileView() {
                 />
               </div>
               <div>
-                <Label className="mb-1.5" htmlFor="p-email">Email</Label>
+                <Label className="mb-1.5" htmlFor="p-email">
+                  Email
+                </Label>
                 <Input
                   id="p-email"
                   type="email"
-                  value={draft.email}
-                  onChange={(e) => set("email", e.target.value)}
+                  value={draft.email ?? ""}
+                  onChange={(e) => setText("email", e.target.value)}
                 />
               </div>
               <div className="sm:col-span-2">
-                <Label className="mb-1.5" htmlFor="p-headline">Headline</Label>
+                <Label className="mb-1.5" htmlFor="p-headline">
+                  Headline
+                </Label>
                 <Input
                   id="p-headline"
-                  value={draft.headline}
-                  onChange={(e) => set("headline", e.target.value)}
+                  value={draft.headline ?? ""}
+                  onChange={(e) => setText("headline", e.target.value)}
                   placeholder="Final-year CSE · Frontend & systems"
                 />
               </div>
               <div>
-                <Label className="mb-1.5" htmlFor="p-location">Location</Label>
+                <Label className="mb-1.5" htmlFor="p-location">
+                  Location
+                </Label>
                 <Input
                   id="p-location"
-                  value={draft.location}
-                  onChange={(e) => set("location", e.target.value)}
+                  value={draft.location ?? ""}
+                  onChange={(e) => setText("location", e.target.value)}
                 />
               </div>
               <div>
-                <Label className="mb-1.5" htmlFor="p-college">College</Label>
+                <Label className="mb-1.5" htmlFor="p-college">
+                  College
+                </Label>
                 <Input
                   id="p-college"
-                  value={draft.college}
-                  onChange={(e) => set("college", e.target.value)}
+                  value={draft.college ?? ""}
+                  onChange={(e) => setText("college", e.target.value)}
                 />
               </div>
               <div className="sm:col-span-2">
-                <Label className="mb-1.5" htmlFor="p-bio">Bio</Label>
+                <Label className="mb-1.5" htmlFor="p-bio">
+                  Bio
+                </Label>
                 <Textarea
                   id="p-bio"
                   rows={4}
-                  value={draft.bio}
-                  onChange={(e) => set("bio", e.target.value)}
+                  value={draft.bio ?? ""}
+                  onChange={(e) => setText("bio", e.target.value)}
                 />
               </div>
             </div>
@@ -145,7 +214,9 @@ export function ProfileView() {
             <CardTitle>Education</CardTitle>
             <div className="mt-4 grid gap-4 sm:grid-cols-3">
               <div>
-                <Label className="mb-1.5" htmlFor="p-grad">Graduation year</Label>
+                <Label className="mb-1.5" htmlFor="p-grad">
+                  Graduation year
+                </Label>
                 <Select
                   id="p-grad"
                   value={draft.gradYear ?? ""}
@@ -156,22 +227,28 @@ export function ProfileView() {
                     )
                   }
                 >
-                  <option value="">Select a year</option>
+                  <option value="">Not set</option>
                   {GRAD_BATCHES.map((y) => (
                     <option key={y} value={y}>
                       {y}
                     </option>
                   ))}
                 </Select>
+                <p className="mt-1.5 text-[11px] text-muted-2">
+                  Left unset, batch requirements show as &ldquo;can&rsquo;t
+                  tell&rdquo; rather than passing.
+                </p>
               </div>
               <div>
-                <Label className="mb-1.5" htmlFor="p-degree">Degree</Label>
+                <Label className="mb-1.5" htmlFor="p-degree">
+                  Degree
+                </Label>
                 <Select
                   id="p-degree"
-                  value={draft.degree}
-                  onChange={(e) => set("degree", e.target.value)}
+                  value={draft.degree ?? ""}
+                  onChange={(e) => setText("degree", e.target.value)}
                 >
-                  <option value="">Select a degree</option>
+                  <option value="">Not set</option>
                   {DEGREES.map((d) => (
                     <option key={d} value={d}>
                       {d}
@@ -180,13 +257,15 @@ export function ProfileView() {
                 </Select>
               </div>
               <div>
-                <Label className="mb-1.5" htmlFor="p-branch">Branch</Label>
+                <Label className="mb-1.5" htmlFor="p-branch">
+                  Branch
+                </Label>
                 <Select
                   id="p-branch"
-                  value={draft.branch}
-                  onChange={(e) => set("branch", e.target.value)}
+                  value={draft.branch ?? ""}
+                  onChange={(e) => setText("branch", e.target.value)}
                 >
-                  <option value="">Select a branch</option>
+                  <option value="">Not set</option>
                   {BRANCHES.filter((b) => b !== "Any").map((b) => (
                     <option key={b} value={b}>
                       {b}
@@ -221,7 +300,11 @@ export function ProfileView() {
                         : "border-line bg-foreground/[0.02] text-muted hover:text-foreground",
                     )}
                   >
-                    {active ? <Check className="size-3" /> : <Plus className="size-3" />}
+                    {active ? (
+                      <Check className="size-3" />
+                    ) : (
+                      <Plus className="size-3" />
+                    )}
                     {s}
                   </button>
                 );
@@ -265,7 +348,10 @@ export function ProfileView() {
                   <button
                     type="button"
                     onClick={() =>
-                      set("links", draft.links.filter((_, j) => j !== i))
+                      set(
+                        "links",
+                        draft.links.filter((_, j) => j !== i),
+                      )
                     }
                     aria-label={`Remove link ${i + 1}`}
                     className="shrink-0 rounded-lg border border-line px-2.5 text-muted-2 transition-colors hover:text-foreground"
@@ -297,7 +383,8 @@ export function ProfileView() {
             <Label className="mb-2 mt-4 text-muted-2">Opportunity types</Label>
             <div className="flex flex-wrap gap-1.5">
               {TYPES.map((t) => {
-                const active = draft.preferredTypes.includes(t.type);
+                const value = toDbEnum(t.type);
+                const active = draft.preferredTypes.includes(value);
                 return (
                   <button
                     key={t.type}
@@ -305,7 +392,7 @@ export function ProfileView() {
                     onClick={() =>
                       set(
                         "preferredTypes",
-                        toggleIn<OpportunityType>(draft.preferredTypes, t.type),
+                        toggleIn(draft.preferredTypes, value),
                       )
                     }
                     aria-pressed={active}
@@ -325,7 +412,8 @@ export function ProfileView() {
             <Label className="mb-2 mt-5 text-muted-2">Work mode</Label>
             <div className="flex flex-wrap gap-1.5">
               {MODES.map((m) => {
-                const active = draft.preferredModes.includes(m.value);
+                const value = toDbEnum(m.value);
+                const active = draft.preferredModes.includes(value);
                 return (
                   <button
                     key={m.value}
@@ -333,7 +421,7 @@ export function ProfileView() {
                     onClick={() =>
                       set(
                         "preferredModes",
-                        toggleIn<WorkMode>(draft.preferredModes, m.value),
+                        toggleIn(draft.preferredModes, value),
                       )
                     }
                     aria-pressed={active}
@@ -363,22 +451,24 @@ export function ProfileView() {
               onChange={(e) => set("minStipend", Number(e.target.value))}
               className="w-full accent-[var(--brand)]"
             />
+            <p className="mt-2 text-[11px] text-muted-2">
+              A preference, not a filter. Discover still shows everything until
+              you set the stipend filter there.
+            </p>
           </Card>
 
           <Card>
             <CardTitle>Your data</CardTitle>
             <p className="mt-3 text-[12.5px] leading-relaxed text-muted">
-              This profile is stored in your browser only. There is no account
-              system and nothing is sent anywhere.
+              This profile is stored on the server against an anonymous session
+              cookie. There is no login yet, so it is not protected by a
+              password — clearing site data detaches it for good.
             </p>
             <Button
               variant="secondary"
               size="sm"
               className="mt-4 w-full"
-              onClick={() => {
-                clearProfile();
-                toast("Profile cleared", "All fields are back to empty.");
-              }}
+              onClick={onClear}
             >
               <RotateCcw />
               Clear profile

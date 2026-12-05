@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import useSWR from "swr";
 import {
   ArrowRight,
   Bookmark,
@@ -26,12 +27,24 @@ import { useApplications } from "@/hooks/use-applications";
 import { useProfile } from "@/hooks/use-profile";
 import { useSaved } from "@/hooks/use-saved";
 import {
-  getClosingSoon,
-  getOpportunities,
-  isCatalogEmpty,
-} from "@/lib/repository";
+  describeDeadline,
+  fetcher,
+  type JobCard,
+  type JobsResponse,
+  type StatsResponse,
+} from "@/lib/api";
+import { toTypeKey } from "@/lib/enums";
 import { STAGE_META, TYPE_META } from "@/lib/taxonomy";
-import { cn, formatDeadline, hasDeadline, isUrgent } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+
+/**
+ * The dashboard.
+ *
+ * Every number here is counted from real rows — the user's own saved list and
+ * tracker, plus catalog totals from `/api/stats`. There are no projections,
+ * no match percentages and no "people like you" figures, because nothing in
+ * the system measures any of those.
+ */
 
 /** Shown until a source is connected and the catalog has listings. */
 function NoCatalog() {
@@ -39,7 +52,7 @@ function NoCatalog() {
     <EmptyState
       icon={Database}
       title="No opportunities yet"
-      description="The catalog is empty — no sources are connected. Once a scraper adapter is registered and an ingestion run completes, listings appear here and across Discover."
+      description="The catalog is empty. Once a source is connected and an ingestion run completes, listings appear here and across Discover."
       action={
         <Button variant="secondary" asChild>
           <Link href="/explore">Open Discover</Link>
@@ -49,32 +62,70 @@ function NoCatalog() {
   );
 }
 
+function DeadlineRow({ job }: { job: JobCard }) {
+  const deadline = describeDeadline(job.deadline);
+  const meta = TYPE_META[toTypeKey(job.type)];
+
+  return (
+    <Link
+      href={`/opportunities/${job.id}`}
+      className="flex items-center gap-3 rounded-xl border border-line bg-foreground/[0.02] p-3 transition-colors hover:border-line-strong"
+    >
+      <OrgMark mark={job.companyMark} className="size-9" />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[13.5px] font-medium text-foreground">
+          {job.title}
+        </p>
+        <p className="truncate text-[12px] text-muted">
+          {job.company}
+          {meta ? ` · ${meta.label}` : ""}
+        </p>
+      </div>
+      <span
+        className={cn(
+          "shrink-0 text-[12px] font-medium",
+          deadline?.urgent ? "text-warn" : "text-muted-2",
+        )}
+      >
+        {deadline?.label}
+      </span>
+    </Link>
+  );
+}
+
 export function DashboardView() {
   const { profile, hasProfile } = useProfile();
-  const { saved, count: savedCount } = useSaved();
+  const { items: savedItems, count: savedCount } = useSaved();
   const { applications, countByStage } = useApplications();
 
-  const catalogEmpty = isCatalogEmpty();
+  const { data: stats } = useSWR<StatsResponse>("/api/stats", fetcher, {
+    revalidateOnFocus: false,
+  });
 
-  const sent =
-    countByStage("applied") +
-    countByStage("assessment") +
-    countByStage("interview") +
-    countByStage("offer") +
-    countByStage("rejected");
-
-  // Prefer deadlines from the shortlist; fall back to whatever closes soonest.
-  const savedClosing = getOpportunities(saved).filter(
-    (o) => hasDeadline(o.deadlineInDays) && isUrgent(o.deadlineInDays),
+  // Anything with a stated deadline inside a month, soonest first.
+  const { data: closing } = useSWR<JobsResponse>(
+    "/api/opportunities?sort=deadline&closing=30&limit=4",
+    fetcher,
+    { revalidateOnFocus: false },
   );
-  const deadlines = (
-    savedClosing.length > 0 ? savedClosing : getClosingSoon(4)
-  )
-    .filter((o) => hasDeadline(o.deadlineInDays))
+
+  const catalogEmpty = stats?.catalog.total === 0;
+
+  const sent = applications.filter((a) => a.stage !== "interested").length;
+
+  // Prefer deadlines from the shortlist — those are the ones the user chose.
+  const savedClosing = savedItems
+    .filter((j) => describeDeadline(j.deadline)?.urgent)
     .slice(0, 4);
+
+  const deadlines =
+    savedClosing.length > 0 ? savedClosing : (closing?.items ?? []).slice(0, 4);
 
   const recent = applications.slice(0, 5);
   const firstName = hasProfile ? profile.name.split(" ")[0] : null;
+
+  const interviews = countByStage("interview");
+  const offers = countByStage("offer");
 
   return (
     <div className="space-y-6">
@@ -96,7 +147,7 @@ export function DashboardView() {
         }
       />
 
-      {/* Stats — all computed from real local state */}
+      {/* Counted from the user's own rows. Nothing is estimated. */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile
           label="Applications sent"
@@ -106,10 +157,10 @@ export function DashboardView() {
         />
         <StatTile
           label="Interviews"
-          value={countByStage("interview")}
+          value={interviews}
           icon={Sparkles}
-          delta={countByStage("interview") > 0 ? "in progress" : "none booked"}
-          tone={countByStage("interview") > 0 ? "positive" : "neutral"}
+          delta={interviews > 0 ? "in progress" : "none booked"}
+          tone={interviews > 0 ? "positive" : "neutral"}
         />
         <StatTile
           label="Saved"
@@ -119,9 +170,9 @@ export function DashboardView() {
         />
         <StatTile
           label="Offers"
-          value={countByStage("offer")}
+          value={offers}
           icon={Sparkles}
-          tone={countByStage("offer") > 0 ? "positive" : "neutral"}
+          tone={offers > 0 ? "positive" : "neutral"}
         />
       </div>
 
@@ -151,34 +202,12 @@ export function DashboardView() {
               <p className="mt-4 rounded-xl border border-dashed border-line px-3 py-8 text-center text-[13px] text-muted-2">
                 {catalogEmpty
                   ? "Nothing to show until the catalog has listings."
-                  : "Nothing closing soon."}
+                  : "Nothing with a stated deadline is closing in the next month."}
               </p>
             ) : (
               <div className="mt-4 space-y-2">
-                {deadlines.map((o) => (
-                  <Link
-                    key={o.id}
-                    href={`/opportunities/${o.id}`}
-                    className="flex items-center gap-3 rounded-xl border border-line bg-foreground/[0.02] p-3 transition-colors hover:border-line-strong"
-                  >
-                    <OrgMark mark={o.companyMark} className="size-9" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13.5px] font-medium text-foreground">
-                        {o.title}
-                      </p>
-                      <p className="truncate text-[12px] text-muted">
-                        {o.company} · {TYPE_META[o.type].label}
-                      </p>
-                    </div>
-                    <span
-                      className={cn(
-                        "shrink-0 text-[12px] font-medium",
-                        isUrgent(o.deadlineInDays) ? "text-warn" : "text-muted-2",
-                      )}
-                    >
-                      {formatDeadline(o.deadlineInDays)}
-                    </span>
-                  </Link>
+                {deadlines.map((job) => (
+                  <DeadlineRow key={job.id} job={job} />
                 ))}
               </div>
             )}
@@ -202,35 +231,35 @@ export function DashboardView() {
 
             {recent.length === 0 ? (
               <p className="mt-4 rounded-xl border border-dashed border-line px-3 py-8 text-center text-[13px] text-muted-2">
-                Nothing tracked yet. Saving or applying to a listing adds it
-                here.
+                Nothing tracked yet. Press Track on a listing to add it here.
               </p>
             ) : (
               <div className="mt-4 space-y-2">
                 {recent.map((a) => {
-                  const o = getOpportunities([a.opportunityId])[0];
-                  if (!o) return null;
                   const stage = STAGE_META[a.stage];
 
                   return (
-                    <div
+                    <Link
                       key={a.id}
-                      className="flex items-center gap-3 rounded-xl border border-line bg-foreground/[0.02] p-3"
+                      href={`/opportunities/${a.job.id}`}
+                      className="flex items-center gap-3 rounded-xl border border-line bg-foreground/[0.02] p-3 transition-colors hover:border-line-strong"
                     >
-                      <OrgMark mark={o.companyMark} className="size-9" />
+                      <OrgMark mark={a.job.companyMark} className="size-9" />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[13.5px] font-medium text-foreground">
-                          {o.title}
+                          {a.job.title}
                         </p>
                         <p className="truncate text-[12px] text-muted">
-                          {o.company}
+                          {a.job.company}
                         </p>
                       </div>
                       <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-foreground/[0.04] px-2.5 py-0.5 text-[11.5px] text-muted">
-                        <span className={cn("size-2 rounded-full", stage.dot)} />
-                        {stage.label}
+                        <span
+                          className={cn("size-2 rounded-full", stage?.dot)}
+                        />
+                        {stage?.label ?? a.stage}
                       </span>
-                    </div>
+                    </Link>
                   );
                 })}
               </div>
@@ -260,10 +289,7 @@ export function DashboardView() {
                 { done: hasProfile, label: "Fill in your profile" },
                 { done: savedCount > 0, label: "Save your first opportunity" },
                 { done: sent > 0, label: "Apply to something" },
-                {
-                  done: countByStage("interview") > 0,
-                  label: "Book an interview",
-                },
+                { done: interviews > 0, label: "Book an interview" },
               ].map((step, i) => (
                 <li key={step.label} className="flex items-center gap-3">
                   <span
@@ -279,7 +305,9 @@ export function DashboardView() {
                   <span
                     className={cn(
                       "text-[13px]",
-                      step.done ? "text-muted-2 line-through" : "text-foreground",
+                      step.done
+                        ? "text-muted-2 line-through"
+                        : "text-foreground",
                     )}
                   >
                     {step.label}

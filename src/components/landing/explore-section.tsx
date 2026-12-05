@@ -1,56 +1,55 @@
 "use client";
 
 import * as React from "react";
-import { Flame, SearchX, X } from "lucide-react";
+import useSWR from "swr";
+import { AlertTriangle, Flame, SearchX, X } from "lucide-react";
 
 import { SectionHeading } from "@/components/landing/section-heading";
 import { useSearch } from "@/components/providers/search-provider";
 import { Button } from "@/components/ui/button";
 import { OpportunityCard } from "@/components/ui/opportunity-card";
-import { getAllOpportunities } from "@/lib/repository";
+import { fetcher, type JobsResponse } from "@/lib/api";
+import { toDbEnum, toTypeKey } from "@/lib/enums";
 import { TYPES, TYPE_META } from "@/lib/taxonomy";
-import type { Opportunity } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-type SortKey = "trending" | "recent" | "closing";
+/**
+ * The landing page's live preview of the catalog.
+ *
+ * Sorting happens on the server, and the only sorts offered are ones the data
+ * supports. There is deliberately no "Trending" tab: nothing measures
+ * engagement yet, so a trending badge would be decoration pretending to be a
+ * signal.
+ */
+
+type SortKey = "recent" | "deadline";
 
 const SORTS: { id: SortKey; label: string }[] = [
-  { id: "trending", label: "Trending" },
   { id: "recent", label: "Recently added" },
-  { id: "closing", label: "Closing soon" },
+  { id: "deadline", label: "Closing soon" },
 ];
 
-function sortOpportunities(list: Opportunity[], key: SortKey): Opportunity[] {
-  // Newest first — a smaller "days ago" means more recent.
-  const byPosted = (a: Opportunity, b: Opportunity) =>
-    a.postedDaysAgo - b.postedDaysAgo;
-
-  switch (key) {
-    case "recent":
-      return [...list].sort(byPosted);
-    case "closing":
-      return [...list].sort((a, b) => a.deadlineInDays - b.deadlineInDays);
-    case "trending":
-    default:
-      return [...list].sort(
-        (a, b) => Number(!!b.trending) - Number(!!a.trending) || byPosted(a, b),
-      );
-  }
-}
+const PAGE = 6;
 
 export function ExploreSection() {
-  const { query, setQuery, kind, setKind, results } = useSearch();
-  const [sort, setSort] = React.useState<SortKey>("trending");
+  const { query, setQuery, kind, setKind } = useSearch();
+  const [sort, setSort] = React.useState<SortKey>("recent");
   const [showAll, setShowAll] = React.useState(false);
 
-  const TOTAL = getAllOpportunities().length;
+  const limit = showAll ? PAGE * 3 : PAGE;
 
-  const sorted = React.useMemo(
-    () => sortOpportunities(results, sort),
-    [results, sort],
+  const params = new URLSearchParams({ sort, limit: String(limit) });
+  if (query.trim()) params.set("q", query.trim());
+  if (kind) params.set("type", toDbEnum(kind));
+
+  const { data, error, isLoading } = useSWR<JobsResponse>(
+    `/api/opportunities?${params.toString()}`,
+    fetcher,
+    { keepPreviousData: true, revalidateOnFocus: false },
   );
 
-  const visible = showAll ? sorted : sorted.slice(0, 6);
+  const items = data?.items ?? [];
+  const total = data?.pagination.total ?? 0;
   const hasFilters = query.trim().length > 0 || kind !== null;
 
   const clearAll = () => {
@@ -65,11 +64,10 @@ export function ExploreSection() {
           <SectionHeading
             eyebrow="Explore"
             icon={Flame}
-            title="Trending and recently added"
-            description="What's moving right now. Filter by category, sort by urgency, and save anything worth coming back to."
+            title="Recently added and closing soon"
+            description="Live from the catalog. Filter by category, sort by urgency, and save anything worth coming back to."
           />
 
-          {/* Sort tabs */}
           <div
             role="tablist"
             aria-label="Sort opportunities"
@@ -135,15 +133,22 @@ export function ExploreSection() {
 
         {/* Active filter summary */}
         <div className="mt-6 flex flex-wrap items-center gap-3 text-[13px] text-muted">
-          <span>
-            Showing{" "}
-            <span className="font-semibold text-foreground">
-              {visible.length}
-            </span>{" "}
-            of {sorted.length}{" "}
-            {sorted.length === 1 ? "opportunity" : "opportunities"}
-            {sorted.length !== TOTAL && ` of ${TOTAL}`}
-          </span>
+          {!error && (
+            <span aria-live="polite">
+              {isLoading && !data ? (
+                "Loading…"
+              ) : (
+                <>
+                  Showing{" "}
+                  <span className="font-semibold text-foreground">
+                    {items.length}
+                  </span>{" "}
+                  of {total}{" "}
+                  {total === 1 ? "opportunity" : "opportunities"}
+                </>
+              )}
+            </span>
+          )}
 
           {query.trim() && (
             <button
@@ -151,7 +156,7 @@ export function ExploreSection() {
               onClick={() => setQuery("")}
               className="inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-surface px-2.5 py-1 transition-colors hover:text-foreground"
             >
-              “{query}”
+              &ldquo;{query}&rdquo;
               <X className="size-3" />
             </button>
           )}
@@ -162,35 +167,68 @@ export function ExploreSection() {
               onClick={() => setKind(null)}
               className="inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-surface px-2.5 py-1 transition-colors hover:text-foreground"
             >
-              {TYPE_META[kind].label}
+              {TYPE_META[toTypeKey(toDbEnum(kind))]?.label ?? kind}
               <X className="size-3" />
             </button>
           )}
         </div>
 
         {/* Results */}
-        {sorted.length === 0 ? (
+        {error ? (
+          <div className="mt-10 grid place-items-center rounded-2xl border border-dashed border-line-strong bg-surface/50 px-6 py-16 text-center">
+            <AlertTriangle className="size-7 text-muted-2" />
+            <p className="mt-4 text-[15px] font-medium text-foreground">
+              Could not load opportunities
+            </p>
+            <p className="mt-1.5 max-w-[380px] text-[13.5px] text-muted">
+              {error instanceof Error ? error.message : "The request failed."}
+            </p>
+          </div>
+        ) : isLoading && !data ? (
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: PAGE }).map((_, i) => (
+              <div
+                key={i}
+                className="h-[232px] animate-pulse rounded-2xl border border-line bg-surface/60"
+              />
+            ))}
+          </div>
+        ) : items.length === 0 ? (
           <div className="mt-10 grid place-items-center rounded-2xl border border-dashed border-line-strong bg-surface/50 px-6 py-16 text-center">
             <SearchX className="size-7 text-muted-2" />
             <p className="mt-4 text-[15px] font-medium text-foreground">
-              Nothing in the sample set matches those filters
+              {hasFilters
+                ? "Nothing matches those filters"
+                : "The catalog is empty"}
             </p>
             <p className="mt-1.5 max-w-[380px] text-[13.5px] text-muted">
-              {TOTAL === 0
-                ? "No sources are connected yet, so there is nothing to show. Listings will appear here once ingestion runs."
-                : "Try a broader search, or clear the filters."}
+              {hasFilters
+                ? "Try a broader search, or clear the filters."
+                : "No listings have been ingested yet. They will appear here as soon as a run completes."}
             </p>
-            <Button variant="secondary" size="sm" className="mt-5" onClick={clearAll}>
-              Clear filters
-            </Button>
+            {hasFilters && (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="mt-5"
+                onClick={clearAll}
+              >
+                Clear filters
+              </Button>
+            )}
           </div>
         ) : (
           <>
-            <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {visible.map((o, i) => (
+            <div
+              className={cn(
+                "mt-6 grid gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3",
+                isLoading && "opacity-60",
+              )}
+            >
+              {items.map((job, i) => (
                 <OpportunityCard
-                  key={o.id}
-                  opportunity={o}
+                  key={job.id}
+                  job={job}
                   className="animate-pop"
                   // Cheap stagger without pulling in a motion library.
                   style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}
@@ -198,15 +236,13 @@ export function ExploreSection() {
               ))}
             </div>
 
-            {sorted.length > 6 && (
+            {(data?.pagination.hasMore || showAll) && (
               <div className="mt-10 flex justify-center">
                 <Button
                   variant="secondary"
                   onClick={() => setShowAll((v) => !v)}
                 >
-                  {showAll
-                    ? "Show fewer"
-                    : `Show all ${sorted.length} opportunities`}
+                  {showAll ? "Show fewer" : "Show more"}
                 </Button>
               </div>
             )}

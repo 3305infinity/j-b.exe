@@ -1,14 +1,22 @@
 "use client";
 
-import { Bookmark, Clock, MapPin, TrendingUp } from "lucide-react";
+import * as React from "react";
+import Link from "next/link";
+import { Bookmark, Clock, ExternalLink, MapPin } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/providers/toast-provider";
 import { useSaved } from "@/hooks/use-saved";
+import {
+  describeCompensation,
+  describeDeadline,
+  describePosted,
+  type JobCard,
+} from "@/lib/api";
+import { toModeKey, toTypeKey } from "@/lib/enums";
 import { MODE_LABEL, TYPE_META } from "@/lib/taxonomy";
-import type { Opportunity } from "@/lib/types";
-import { cn, formatDeadline, formatPostedAt, isUrgent } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 export function OrgMark({
   mark,
@@ -30,22 +38,44 @@ export function OrgMark({
   );
 }
 
+/**
+ * The grid-shaped card used on the landing page.
+ *
+ * Apply opens the employer's own posting in a new tab. It is a real link, not
+ * a toast — and it never writes to the application tracker, because opening a
+ * form is not the same as having applied.
+ */
 export function OpportunityCard({
-  opportunity,
+  job,
   className,
   style,
 }: {
-  opportunity: Opportunity;
+  job: JobCard;
   className?: string;
   style?: React.CSSProperties;
 }) {
   const { isSaved, toggleSaved } = useSaved();
   const { toast } = useToast();
+  const [busy, setBusy] = React.useState(false);
 
-  const meta = TYPE_META[opportunity.type];
-  const Icon = meta.icon;
-  const saved = isSaved(opportunity.id);
-  const urgent = isUrgent(opportunity.deadlineInDays);
+  const meta = TYPE_META[toTypeKey(job.type)];
+  const Icon = meta?.icon;
+  const saved = isSaved(job.id);
+  const mode = toModeKey(job.mode);
+  const deadline = describeDeadline(job.deadline);
+  const posted = describePosted(job.postedAt);
+  const pay = describeCompensation(job.compensation);
+
+  async function onSave() {
+    setBusy(true);
+    try {
+      await toggleSaved(job.id);
+    } catch (e) {
+      toast("Could not save", e instanceof Error ? e.message : "Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <article
@@ -56,24 +86,31 @@ export function OpportunityCard({
       )}
     >
       <div className="flex items-start gap-3.5">
-        <OrgMark mark={opportunity.companyMark} className="size-11" />
+        <OrgMark mark={job.companyMark} className="size-11" />
 
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-[15px] font-semibold leading-snug text-foreground">
-            {opportunity.title}
+            <Link
+              href={`/opportunities/${job.id}`}
+              className="outline-none after:absolute after:inset-0 after:content-[''] focus-visible:underline"
+            >
+              {job.title}
+            </Link>
           </h3>
           <p className="mt-0.5 truncate text-[13px] text-muted">
-            {opportunity.company} · {formatPostedAt(opportunity.postedDaysAgo)}
+            {job.company}
+            {posted ? ` · ${posted.replace("Posted ", "")}` : ""}
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => toggleSaved(opportunity.id)}
+          onClick={onSave}
+          disabled={busy}
           aria-pressed={saved}
           aria-label={saved ? "Remove from saved" : "Save opportunity"}
           className={cn(
-            "rounded-lg border border-line p-2 transition-colors",
+            "relative z-10 rounded-lg border border-line p-2 transition-colors disabled:opacity-50",
             saved
               ? "border-brand/40 bg-brand/15 text-brand-sky"
               : "text-muted-2 hover:border-line-strong hover:text-foreground",
@@ -84,17 +121,14 @@ export function OpportunityCard({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <Badge variant="brand">
-          <Icon />
-          {meta.label}
-        </Badge>
-        {opportunity.trending && (
-          <Badge variant="success">
-            <TrendingUp />
-            Trending
+        {meta && (
+          <Badge variant="brand">
+            {Icon && <Icon />}
+            {meta.label}
           </Badge>
         )}
-        {opportunity.skills.slice(0, 2).map((tag) => (
+        {/* Only skills the employer actually asked for. */}
+        {job.requiredSkills.slice(0, 2).map((tag) => (
           <Badge key={tag}>{tag}</Badge>
         ))}
       </div>
@@ -104,7 +138,9 @@ export function OpportunityCard({
           <dt className="sr-only">Location</dt>
           <MapPin className="size-3.5 text-muted-2" />
           <dd>
-            {opportunity.location} · {MODE_LABEL[opportunity.mode]}
+            {[job.location ?? "Location not stated", mode ? MODE_LABEL[mode] : null]
+              .filter(Boolean)
+              .join(" · ")}
           </dd>
         </div>
         <div className="flex items-center gap-1.5">
@@ -112,30 +148,36 @@ export function OpportunityCard({
           <Clock
             className={cn(
               "size-3.5",
-              urgent ? "text-warn" : "text-muted-2",
+              deadline?.urgent ? "text-warn" : "text-muted-2",
             )}
           />
-          <dd className={cn(urgent && "font-medium text-warn")}>
-            {formatDeadline(opportunity.deadlineInDays)}
+          <dd
+            className={cn(
+              deadline?.urgent && "font-medium text-warn",
+              !deadline && "text-muted-2",
+            )}
+          >
+            {deadline?.label ?? "No deadline stated"}
           </dd>
         </div>
       </dl>
 
       <div className="mt-auto flex items-center justify-between gap-3 border-t border-line pt-4">
-        <span className="truncate text-[13px] font-medium text-foreground/80">
-          {opportunity.stipendLabel}
-        </span>
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() =>
-            toast(
-              `${meta.applyLabel} — ${opportunity.company}`,
-              "Sample listing. Connect a real data source to enable applications.",
-            )
-          }
+        <span
+          className={cn(
+            "truncate text-[13px] font-medium",
+            pay.tone === "unknown" ? "text-muted-2" : "text-foreground/80",
+          )}
+          title={pay.detail ?? undefined}
         >
-          {meta.applyLabel}
+          {pay.label}
+        </span>
+
+        <Button size="sm" variant="secondary" asChild className="relative z-10">
+          <a href={job.applicationUrl} target="_blank" rel="noopener noreferrer">
+            {meta?.applyLabel ?? "Apply"}
+            <ExternalLink />
+          </a>
         </Button>
       </div>
     </article>

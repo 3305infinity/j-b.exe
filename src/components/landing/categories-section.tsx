@@ -1,17 +1,26 @@
 "use client";
 
+import useSWR from "swr";
 import { ArrowUpRight, LayoutGrid, Sparkles } from "lucide-react";
 
 import { SectionHeading } from "@/components/landing/section-heading";
 import { useSearch } from "@/components/providers/search-provider";
 import { CardSlider } from "@/components/ui/card-slider";
-import { countByType } from "@/lib/repository";
+import { fetcher, type StatsResponse } from "@/lib/api";
+import { toDbEnum } from "@/lib/enums";
 import { TYPES } from "@/lib/taxonomy";
 import { cn } from "@/lib/utils";
 
 export function CategoriesSection() {
   const { goToResults } = useSearch();
-  const counts = countByType();
+
+  // Real counts from the catalog. While they are loading, or if the request
+  // fails, the count simply does not render — a made-up number next to a
+  // category would be the most quietly misleading thing on the page.
+  const { data } = useSWR<StatsResponse>("/api/stats", fetcher, {
+    revalidateOnFocus: false,
+  });
+  const counts = data?.catalog.byType ?? {};
 
   return (
     <section
@@ -30,7 +39,7 @@ export function CategoriesSection() {
         <CardSlider label="Opportunity categories" className="mt-8">
           {TYPES.map((category) => {
             const Icon = category.icon;
-            const count = counts[category.type] ?? 0;
+            const count = counts[toDbEnum(category.type)] ?? 0;
 
             return (
               <button

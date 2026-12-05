@@ -2,12 +2,28 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 
 import { OpportunityDetailView } from "@/components/explore/opportunity-detail";
-import { getOpportunity, getSimilar } from "@/lib/repository";
+import type { JobDetail } from "@/lib/api";
+import { createCatalog } from "@/server/catalog";
+import { toDetail } from "@/server/catalog/detail";
 
 type Params = Promise<{ id: string }>;
 
 /** Listings change constantly, so this route is never prerendered. */
 export const dynamic = "force-dynamic";
+
+/**
+ * Reads the catalog directly rather than fetching its own API route.
+ * Both use `toDetail`, so the page and `/api/opportunities/[id]` return the
+ * same record, without the cost of a server calling itself over HTTP.
+ */
+async function load(id: string): Promise<JobDetail | null> {
+  const catalog = await createCatalog();
+  const job = (await catalog.getById(id)) ?? (await catalog.getBySlug(id));
+  if (!job) return null;
+
+  const similar = await catalog.getSimilar(job.id, 3);
+  return toDetail(job, similar) as unknown as JobDetail;
+}
 
 export async function generateMetadata({
   params,
@@ -15,12 +31,22 @@ export async function generateMetadata({
   params: Params;
 }): Promise<Metadata> {
   const { id } = await params;
-  const o = getOpportunity(id);
-  if (!o) return { title: "Opportunity not found — Noddy" };
+  const job = await load(id);
+  if (!job) return { title: "Opportunity not found — Noddy" };
+
+  const source = job.sources[0]?.sourceId;
 
   return {
-    title: `${o.title} at ${o.company} — Noddy`,
-    description: o.summary || `${o.title} at ${o.company}, via ${o.source}.`,
+    title: `${job.title} at ${job.company.name} — Noddy`,
+    // Built from real fields only. No invented summary.
+    description: [
+      job.title,
+      `at ${job.company.name}`,
+      job.location ? `· ${job.location}` : null,
+      source ? `· via ${source}` : null,
+    ]
+      .filter(Boolean)
+      .join(" "),
   };
 }
 
@@ -34,14 +60,9 @@ export async function generateMetadata({
  */
 export default async function OpportunityPage({ params }: { params: Params }) {
   const { id } = await params;
-  const opportunity = getOpportunity(id);
+  const job = await load(id);
 
-  if (!opportunity) notFound();
+  if (!job) notFound();
 
-  return (
-    <OpportunityDetailView
-      opportunity={opportunity}
-      similar={getSimilar(opportunity, 3)}
-    />
-  );
+  return <OpportunityDetailView job={job} />;
 }

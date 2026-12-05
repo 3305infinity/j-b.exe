@@ -1,0 +1,92 @@
+import { NextResponse } from "next/server";
+
+import { STAGE_VALUES } from "@/lib/taxonomy";
+import { getPrisma } from "@/server/db";
+import { getSessionUser } from "@/server/session";
+import { toDbStage, toUiStage } from "@/server/stages";
+
+export const dynamic = "force-dynamic";
+
+/** Updates stage, note, link or the applied date. */
+export async function PATCH(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  const user = await getSessionUser();
+
+  if (!user) {
+    return NextResponse.json({ error: "No session" }, { status: 401 });
+  }
+
+  const body = await request.json().catch(() => ({}));
+  const db = getPrisma();
+
+  // Scoped to the session's own rows, so one visitor cannot edit another's.
+  const existing = await db.application.findFirst({
+    where: { id, userId: user.id },
+  });
+
+  if (!existing) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  const data: Record<string, unknown> = {};
+
+  if (typeof body.stage === "string") {
+    if (!STAGE_VALUES.includes(body.stage as never)) {
+      return NextResponse.json(
+        { error: `Unknown stage "${body.stage}"` },
+        { status: 400 },
+      );
+    }
+    data.stage = toDbStage(body.stage);
+
+    // Reaching Applied stamps the date, unless one is already recorded.
+    if (body.stage === "applied" && !existing.appliedAt) {
+      data.appliedAt = new Date();
+    }
+  }
+
+  if (typeof body.note === "string") data.note = body.note.slice(0, 2000);
+
+  if (typeof body.link === "string" || body.link === null) {
+    data.link = body.link ? String(body.link).slice(0, 500) : null;
+  }
+
+  if (typeof body.appliedAt === "string" || body.appliedAt === null) {
+    if (body.appliedAt === null) {
+      data.appliedAt = null;
+    } else {
+      const parsed = Date.parse(body.appliedAt);
+      if (!Number.isNaN(parsed)) data.appliedAt = new Date(parsed);
+    }
+  }
+
+  const updated = await db.application.update({ where: { id }, data });
+
+  return NextResponse.json({
+    id: updated.id,
+    stage: toUiStage(updated.stage),
+    note: updated.note,
+    link: updated.link,
+    appliedAt: updated.appliedAt?.toISOString() ?? null,
+    updatedAt: updated.updatedAt.toISOString(),
+  });
+}
+
+/** Removes an application from the tracker. */
+export async function DELETE(
+  _request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  const user = await getSessionUser();
+
+  if (!user) {
+    return NextResponse.json({ error: "No session" }, { status: 401 });
+  }
+
+  await getPrisma().application.deleteMany({ where: { id, userId: user.id } });
+  return NextResponse.json({ deleted: true });
+}

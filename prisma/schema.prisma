@@ -454,8 +454,13 @@ model SyncLogEntry {
 
 model User {
   id    String @id @default(cuid())
-  email String @unique
-  name  String
+  /// Null for anonymous sessions — there is no sign-up yet.
+  email String? @unique
+  name  String  @default("")
+
+  /// Opaque cookie value identifying an anonymous visitor. Replaced by a
+  /// real auth subject when sign-in exists.
+  sessionId String? @unique
 
   headline String?
   bio      String? @db.Text
@@ -506,11 +511,19 @@ model Application {
   stage ApplicationStage @default(INTERESTED)
   note  String           @default("")
 
+  /// When the user actually submitted. Null until they say they applied —
+  /// never inferred from a stage change.
+  appliedAt DateTime?
+  /// A link the user wants to keep with this application: their submission,
+  /// a referral thread, an assessment invite.
+  link      String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([userId, opportunityId])
   @@index([userId, stage])
+  @@index([userId, updatedAt])
 }
 
 model Notification {

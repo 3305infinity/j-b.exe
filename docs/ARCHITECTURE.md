@@ -31,7 +31,9 @@ the first's output to the second.
 intelligence already shared one `Opportunity` table joined by foreign key.
 What was missing was a *read path*: the product read from a separate
 in-memory array in `src/lib/repository.ts` that nothing populated, so ingested
-jobs never surfaced and `extract:live` was needed to see anything.
+jobs never surfaced and `extract:live` was needed to see anything. That file
+has since been deleted — nothing in the product can read a catalog that is
+not the database.
 
 The fix is `CatalogRepository` — a read-only interface over the same rows:
 
@@ -99,6 +101,54 @@ With `INGESTION_STORE=prisma` and `DATABASE_URL` set, ingestion persists and
 the product APIs read it. Without them, all three layers fall back to
 in-memory stores with identical semantics, so the app runs with no database.
 
+## The frontend's data path
+
+Every page reads the API. No component imports a catalog, and no component
+holds one — the browser never downloads listings in order to filter them.
+
+```
+component  ->  SWR hook  ->  /api/...  ->  CatalogRepository  ->  Postgres
+               (cache,        (filters      (one job identity)
+                dedup,         in SQL)
+                optimistic)
+```
+
+| Layer | File | Responsibility |
+|---|---|---|
+| Filter state | `src/lib/explore-filters.ts` | URL <-> `Filters`, pure and testable |
+| URL binding | `src/hooks/use-filters.ts` | the same thing, bound to the address bar |
+| Transport | `src/lib/api.ts` | `fetcher`, types, and the display formatters |
+| Projections | `src/server/catalog/{card,detail}.ts` | what a list item needs vs. what a detail page needs |
+| Clause | `src/server/catalog/where.ts` | "unknown is never a match", in one place |
+| Session | `src/server/session.ts` | the anonymous cookie, and what it is not |
+
+### Three rules the UI enforces
+
+**Unknown is never a match.** A stipend floor requires `compensationKind =
+PAID` *and* a non-null figure; a deadline window requires a stated deadline.
+A listing the employer said nothing about is excluded rather than assumed in.
+Tested directly in `verify-filters.ts`, where the clause is asserted on
+without a database.
+
+**Explicit and inferred never mix.** `requiredSkills` and `preferredSkills`
+are the employer's words and are the only skills a card shows. Inferred
+skills appear solely on the detail page, inside a block that says we guessed
+them and that not having them does not make you ineligible.
+
+**Apply is not Track.** Pressing Apply opens the employer's own URL in a new
+tab and writes nothing. Only an explicit Track creates an `Application`, and
+only reaching the Applied stage stamps `appliedAt`. The board is the user's
+record of what they did, so it must contain only what they said they did.
+
+### Session, and what it is not
+
+`src/server/session.ts` issues an httpOnly `noddy_session` cookie and maps it
+to a `User` row, which is what makes the shortlist and board survive a reload.
+It is a deliberate stepping stone, not a pretend auth system: there is no
+password, no verification and no account recovery, so **nothing here is a
+security boundary**. Mutations are scoped by `userId` so one visitor cannot
+edit another's rows, but a stolen cookie is a stolen session.
+
 ## LLM provider
 
 Only two providers exist: `groq` (free tier) and `rules-only`. No paid
@@ -160,17 +210,20 @@ at `GET /api/admin/extraction`.
 
 | Command | What it covers | Infrastructure |
 |---|---|---|
-| `npm run verify` | filters, sorting, repository | none |
+| `npm run verify` | URL filters and the SQL clause they build | none |
 | `npm run verify:ingestion` | connectors, dedup, lifecycle, retries | stubbed fetch |
 | `npm run verify:intelligence` | extraction, eligibility, LLM failure modes | stubbed LLM |
 | `npm run verify:integration` | persistence, queueing, transactions | **real PG + Redis** |
 | `npm run verify:e2e` | the full 9-stage journey | **real PG + Redis + live ATS** |
+| `npm run verify:frontend` | the 10-step user journey over HTTP | **a running app + real PG** |
 | `npm run verify:groq` | the Groq provider | **live Groq API** (SKIPPED without a key) |
 
 `verify:integration` and `verify:e2e` refuse to run without `DATABASE_URL`
 and `REDIS_URL`. They have no in-memory fallback by design — the guarantees
 they check are only meaningful against real infrastructure.
 
-Both require `NODE_OPTIONS=--conditions=react-server`, because the Prisma
-stores are marked `server-only` and that package resolves to a throwing stub
-outside Next's module conditions.
+Scripts that import the Prisma stores pass `--conditions=react-server` in
+their npm script, because those modules are marked `server-only` and that
+package resolves to a throwing stub outside Next's module conditions.
+`verify` and `verify:frontend` do not need it: the first imports only pure
+modules, and the second talks to the app over HTTP like a browser does.

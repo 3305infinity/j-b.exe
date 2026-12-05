@@ -1,33 +1,33 @@
 /**
- * Verification harness for the search/filter engine.
+ * Verification harness for the search and filter layer.
  *
- * It builds its own small fixture catalog rather than importing app data —
- * the product ships with an empty catalog, and a test that depended on real
- * listings would break the moment ingestion changed.
+ * Filtering moved from an in-browser array scan to SQL, so this suite tests
+ * what now runs: the URL parser the API uses, the Prisma `where` clause it
+ * builds, and the client-side filter state that produces those URLs.
  *
- * Source fetching and normalisation are covered separately by
- * scripts/verify-ingestion.ts. Run both with `npm run verify:all`.
+ * The clause assertions are the important half. They encode the one rule that
+ * is easy to break and hard to notice:
+ *
+ *   **Unknown is never a match.** A listing whose employer disclosed no
+ *   stipend must not satisfy a stipend floor, and one with no stated deadline
+ *   must not satisfy a "closing within N days" filter. The failure mode is
+ *   silent — the user sees more results and assumes they qualify.
+ *
+ * Run with `npm run verify`. No database is required; `buildWhere` is pure.
  */
 import {
-  DEFAULT_FILTERS,
-  applyFilters,
-  countActiveFilters,
+  EMPTY_FILTERS,
+  countActiveFilters as countClientFilters,
   parseFilters,
   serializeFilters,
-  sortOpportunities,
   type Filters,
-} from "../src/lib/filters";
+} from "../src/lib/explore-filters";
+import { buildWhere } from "../src/server/catalog/where";
 import {
-  clearCatalog,
-  getAllOpportunities,
-  getOpportunity,
-  isCatalogEmpty,
-  searchOpportunities,
-  setCatalog,
-  upsertOpportunities,
-} from "../src/lib/repository";
-import { STIPEND_MAX } from "../src/lib/taxonomy";
-import type { Opportunity } from "../src/lib/types";
+  MAX_LIMIT,
+  countActiveFilters,
+  parseExploreFilters,
+} from "../src/server/catalog/query";
 
 let failures = 0;
 
@@ -39,358 +39,348 @@ function check(name: string, condition: boolean, detail = "") {
   }
 }
 
-/** Order-independent deep equality — object key order is not meaningful. */
-function stable(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.entries(value as Record<string, unknown>)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => `${k}:${stable(v)}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
+function section(title: string) {
+  console.log(`\n${title}`);
 }
 
-function f(patch: Partial<Filters>): Filters {
-  return { ...DEFAULT_FILTERS, ...patch };
+function params(query: string): URLSearchParams {
+  return new URLSearchParams(query);
 }
 
-/* ------------------------------- Fixtures -------------------------------- */
-
-function fixture(patch: Partial<Opportunity> & { id: string }): Opportunity {
-  return {
-    title: "Engineer",
-    company: "Acme",
-    companyMark: "AC",
-    type: "full-time",
-    roleCategory: "engineering",
-    location: "Remote",
-    mode: "remote",
-    stipendMin: null,
-    stipendMax: null,
-    stipendLabel: "Not disclosed",
-    skills: [],
-    deadlineInDays: 30,
-    postedDaysAgo: 5,
-    source: "test",
-    experienceLevel: "none",
-    gradBatches: [],
-    degrees: ["Any"],
-    branches: ["Any"],
-    summary: "",
-    ...patch,
-  };
+/** Flattens the AND array so a test can look for one specific condition. */
+function conditions(where: ReturnType<typeof buildWhere>): unknown[] {
+  const and = (where as { AND?: unknown[] }).AND;
+  return Array.isArray(and) ? and : [];
 }
 
-const CATALOG: Opportunity[] = [
-  fixture({
-    id: "a",
-    title: "Frontend Intern",
-    company: "Northwind",
-    type: "internship",
-    mode: "remote",
-    skills: ["React", "TypeScript"],
-    stipendMin: 40_000,
-    stipendMax: 60_000,
-    deadlineInDays: 3,
-    postedDaysAgo: 1,
-    gradBatches: [2026, 2027],
+function find(
+  where: ReturnType<typeof buildWhere>,
+  predicate: (c: Record<string, never>) => boolean,
+): Record<string, never> | undefined {
+  return conditions(where).find((c) =>
+    predicate(c as Record<string, never>),
+  ) as Record<string, never> | undefined;
+}
+
+/* -------------------------------------------------------------------------- */
+
+section("Server-side URL parsing");
+{
+  const f = parseExploreFilters(
+    params(
+      "q=engineer&type=INTERNSHIP,FULL_TIME&mode=REMOTE&loc=Bengaluru" +
+        "&company=vercel&skills=react,typescript&batch=2027,2028" +
+        "&degree=B.Tech&branch=CSE&exp=NONE&source=greenhouse" +
+        "&minStipend=40000&maxStipend=90000&closing=14&posted=7" +
+        "&noexp=1&paid=1&role=ENGINEERING&sort=deadline&limit=30&offset=60",
+    ),
+  );
+
+  check("q parsed", f.q === "engineer");
+  check("types parsed", f.types?.join(",") === "INTERNSHIP,FULL_TIME");
+  check("modes parsed", f.modes?.join(",") === "REMOTE");
+  check("location parsed", f.location === "Bengaluru");
+  check("companySlug parsed", f.companySlug === "vercel");
+  check("skills parsed", f.requiredSkillIds?.join(",") === "react,typescript");
+  check("batches parsed as numbers", f.gradBatches?.join(",") === "2027,2028");
+  check("degrees parsed", f.degrees?.join(",") === "B.Tech");
+  check("branches parsed", f.branches?.join(",") === "CSE");
+  check("experience parsed", f.experienceLevels?.join(",") === "NONE");
+  check("sources parsed", f.sources?.join(",") === "greenhouse");
+  check("role categories parsed", f.roleCategories?.join(",") === "ENGINEERING");
+  check("minStipend parsed", f.minMonthlyInr === 40000);
+  check("maxStipend parsed", f.maxMonthlyInr === 90000);
+  check("closing parsed", f.deadlineWithinDays === 14);
+  check("posted parsed", f.postedWithinDays === 7);
+  check("noexp parsed", f.noExperienceOnly === true);
+  check("paidOnly parsed", f.paidOnly === true);
+  check("sort parsed", f.sort === "deadline");
+  check("limit parsed", f.limit === 30);
+  check("offset parsed", f.offset === 60);
+}
+
+{
+  // The regression that motivated this test: `Number(null)` is 0, so a missing
+  // parameter once parsed as a maximum stipend of ₹0 and hid every salaried
+  // listing in the catalog.
+  const f = parseExploreFilters(params("q=react"));
+  check("absent minStipend is undefined, not 0", f.minMonthlyInr === undefined);
+  check("absent maxStipend is undefined, not 0", f.maxMonthlyInr === undefined);
+  check("absent closing is undefined", f.deadlineWithinDays === undefined);
+  check("absent batch is undefined", f.gradBatches === undefined);
+
+  const empty = parseExploreFilters(params("minStipend=&batch=&type="));
+  check("empty minStipend is undefined", empty.minMonthlyInr === undefined);
+  check("empty batch is undefined", empty.gradBatches === undefined);
+  check("empty type list is undefined", empty.types === undefined);
+}
+
+{
+  const f = parseExploreFilters(params("limit=5000&offset=-20"));
+  check("limit is capped", f.limit === MAX_LIMIT, `got ${f.limit}`);
+  check("offset cannot go negative", f.offset === 0);
+
+  const tiny = parseExploreFilters(params("limit=0"));
+  check("limit has a floor of 1", tiny.limit === 1);
+}
+
+{
+  // A graduation batch outside a plausible range is dropped rather than
+  // passed to the database as a filter that can never match.
+  const f = parseExploreFilters(params("batch=1066,2027,9999"));
+  check("implausible batches dropped", f.gradBatches?.join(",") === "2027");
+
+  const allBad = parseExploreFilters(params("batch=1066"));
+  check(
+    "a batch list with nothing valid becomes undefined",
+    allBad.gradBatches === undefined,
+  );
+}
+
+check(
+  "active filter count matches what was set",
+  countActiveFilters(parseExploreFilters(params("q=a&type=INTERNSHIP&paid=1"))) ===
+    3,
+);
+
+/* -------------------------------------------------------------------------- */
+
+section("Clause construction — unknown is never a match");
+{
+  const where = buildWhere(parseExploreFilters(params("minStipend=25000")));
+  const clause = find(where, (c) => "intelligence" in c);
+  const intel = clause?.intelligence as
+    | { compensationKind?: string; monthlyInrMax?: { not?: unknown; gte?: number } }
+    | undefined;
+
+  check(
+    "a stipend floor requires disclosed pay",
+    intel?.compensationKind === "PAID",
+    JSON.stringify(intel),
+  );
+  check(
+    "a stipend floor excludes null stipends",
+    intel?.monthlyInrMax?.not === null,
+    JSON.stringify(intel?.monthlyInrMax),
+  );
+  check("a stipend floor compares the stated figure", intel?.monthlyInrMax?.gte === 25000);
+}
+
+{
+  const where = buildWhere(parseExploreFilters(params("maxStipend=80000")));
+  const intel = find(where, (c) => "intelligence" in c)?.intelligence as
+    | { compensationKind?: string; monthlyInrMin?: { not?: unknown; lte?: number } }
+    | undefined;
+
+  check("a stipend ceiling requires disclosed pay", intel?.compensationKind === "PAID");
+  check("a stipend ceiling excludes null stipends", intel?.monthlyInrMin?.not === null);
+}
+
+{
+  const where = buildWhere(parseExploreFilters(params("closing=7")));
+  const clause = find(where, (c) => "deadline" in c)?.deadline as
+    | { not?: unknown; lte?: Date }
+    | undefined;
+
+  check("a closing filter excludes undated listings", clause?.not === null);
+  check("a closing filter sets an upper bound", clause?.lte instanceof Date);
+}
+
+{
+  const where = buildWhere(parseExploreFilters(params("posted=3")));
+  const clause = find(where, (c) => "postedAt" in c)?.postedAt as
+    | { not?: unknown; gte?: Date }
+    | undefined;
+
+  check("a freshness filter excludes undated listings", clause?.not === null);
+  check("a freshness filter sets a lower bound", clause?.gte instanceof Date);
+}
+
+{
+  const where = buildWhere(parseExploreFilters(params("paid=1")));
+  const intel = find(where, (c) => "intelligence" in c)?.intelligence as
+    | { compensationKind?: string }
+    | undefined;
+  check(
+    "paid-only means explicitly PAID, not merely non-unpaid",
+    intel?.compensationKind === "PAID",
+  );
+}
+
+{
+  // "Any" is the one honest exception: a listing that says it accepts any
+  // degree really does match every selection.
+  const where = buildWhere(parseExploreFilters(params("degree=B.Tech&branch=CSE")));
+  const degreeClause = find(
+    where,
+    (c) => "intelligence" in c && "degrees" in (c.intelligence ?? {}),
+  )?.intelligence as { degrees?: { hasSome?: string[] } } | undefined;
+  const branchClause = find(
+    where,
+    (c) => "intelligence" in c && "branches" in (c.intelligence ?? {}),
+  )?.intelligence as { branches?: { hasSome?: string[] } } | undefined;
+
+  check(
+    'degree filter includes "Any"',
+    degreeClause?.degrees?.hasSome?.includes("Any") === true,
+  );
+  check(
+    "degree filter keeps the requested degree",
+    degreeClause?.degrees?.hasSome?.includes("B.Tech") === true,
+  );
+  check(
+    'branch filter includes "Any"',
+    branchClause?.branches?.hasSome?.includes("Any") === true,
+  );
+}
+
+{
+  // Graduation batch is deliberately NOT given an "Any" escape hatch: a
+  // listing that never named a batch has not said anyone is eligible.
+  const where = buildWhere(parseExploreFilters(params("batch=2027")));
+  const intel = find(where, (c) => "intelligence" in c)?.intelligence as
+    | { gradBatches?: { hasSome?: number[] } }
+    | undefined;
+
+  check(
+    "batch filter matches only stated batches",
+    intel?.gradBatches?.hasSome?.join(",") === "2027",
+  );
+}
+
+{
+  // Inferred skills are advisory. Filtering on them would turn our guess into
+  // the employer's requirement.
+  const where = buildWhere(parseExploreFilters(params("skills=react,go")));
+  const skillClauses = conditions(where).filter(
+    (c) => "intelligence" in (c as object) && "skills" in ((c as never)["intelligence"] ?? {}),
+  ) as { intelligence: { skills: { some: { skillId: string; requirement: { in: string[] } } } } }[];
+
+  check("one clause per skill, so they AND", skillClauses.length === 2);
+  check(
+    "skill filters never match INFERRED",
+    skillClauses.every(
+      (c) => !c.intelligence.skills.some.requirement.in.includes("INFERRED"),
+    ),
+  );
+  check(
+    "skill filters accept REQUIRED and PREFERRED",
+    skillClauses.every(
+      (c) =>
+        c.intelligence.skills.some.requirement.in.includes("REQUIRED") &&
+        c.intelligence.skills.some.requirement.in.includes("PREFERRED"),
+    ),
+  );
+}
+
+{
+  const where = buildWhere(parseExploreFilters(params("")));
+  const lifecycle = find(where, (c) => "lifecycle" in c)?.lifecycle as
+    | { in?: string[] }
+    | undefined;
+
+  check(
+    "closed and expired listings are hidden by default",
+    lifecycle?.in?.includes("CLOSED") !== true &&
+      lifecycle?.in?.includes("EXPIRED") !== true,
+    JSON.stringify(lifecycle),
+  );
+  check(
+    "active listings are visible by default",
+    lifecycle?.in?.includes("ACTIVE") === true,
+  );
+}
+
+{
+  const where = buildWhere(parseExploreFilters(params("q=rust")));
+  const or = find(where, (c) => "OR" in c)?.OR as unknown[] | undefined;
+  check("free text searches several columns", (or?.length ?? 0) >= 3);
+}
+
+/* -------------------------------------------------------------------------- */
+
+section("Client filter state");
+{
+  const original: Filters = {
+    ...EMPTY_FILTERS,
+    q: "backend engineer",
+    types: ["INTERNSHIP"],
+    modes: ["REMOTE"],
+    roleCategories: ["ENGINEERING"],
+    location: "Pune",
+    company: "vercel",
+    skills: ["react"],
+    batches: [2027],
+    degrees: ["B.Tech"],
     branches: ["CSE"],
-    source: "LinkedIn",
-    experienceLevel: "none",
-  }),
-  fixture({
-    id: "b",
-    title: "Backend Engineer",
-    company: "Helio",
-    type: "full-time",
-    mode: "hybrid",
-    skills: ["Go", "PostgreSQL"],
-    stipendMin: 120_000,
-    stipendMax: 180_000,
-    deadlineInDays: 20,
-    postedDaysAgo: 10,
-    gradBatches: [2026],
-    branches: ["CSE", "IT"],
-    source: "Wellfound",
-    experienceLevel: "entry",
-    applicants: 300,
-  }),
-  fixture({
-    id: "c",
-    title: "AI Hackathon",
-    company: "Devfolio",
-    type: "hackathon",
-    mode: "remote",
-    skills: ["Python", "React"],
-    stipendLabel: "$25,000 prize pool",
-    deadlineInDays: 2,
-    postedDaysAgo: 0,
-    branches: ["Any"],
-    source: "Devfolio",
-    applicants: 2000,
-  }),
-  fixture({
-    id: "d",
-    title: "Research Assistant",
-    company: "Vector",
-    type: "research",
-    mode: "onsite",
-    skills: ["PyTorch"],
-    stipendMin: 80_000,
-    stipendMax: 90_000,
-    deadlineInDays: 9999,
-    postedDaysAgo: 30,
-    gradBatches: [2027, 2028],
-    branches: ["Mechanical"],
-    source: "University portal",
-    experienceLevel: "mid",
-  }),
-];
+    experienceLevels: ["NONE"],
+    sources: ["greenhouse"],
+    minStipend: 30000,
+    maxStipend: 90000,
+    closingWithinDays: 14,
+    postedWithinDays: 7,
+    noExperienceOnly: true,
+    paidOnly: true,
+    sort: "deadline",
+  };
 
-/* ------------------------------ Empty catalog ----------------------------- */
+  const round = parseFilters(new URLSearchParams(serializeFilters(original)));
+  check(
+    "filters survive a URL round trip",
+    JSON.stringify(round) === JSON.stringify(original),
+    JSON.stringify(round),
+  );
+}
 
-console.log("\nEmpty catalog (the shipped state)");
-clearCatalog();
-check("catalog reports empty", isCatalogEmpty());
-check("getAllOpportunities returns nothing", getAllOpportunities().length === 0);
-check(
-  "searching an empty catalog returns nothing, not an error",
-  searchOpportunities(DEFAULT_FILTERS).length === 0,
-);
-check("unknown id returns undefined", getOpportunity("nope") === undefined);
+{
+  const qs = serializeFilters(EMPTY_FILTERS);
+  check("default filters produce an empty query string", qs === "", qs);
+}
 
-/* ------------------------------- Filtering -------------------------------- */
+{
+  // Null and zero must stay distinct: "no floor" and "a floor of ₹0" are
+  // different searches, and conflating them is how a filter starts excluding
+  // listings the user never asked to exclude.
+  const withZero = serializeFilters({ ...EMPTY_FILTERS, minStipend: 0 });
+  check("an explicit ₹0 floor is written to the URL", withZero === "minStipend=0");
 
-setCatalog(CATALOG);
-console.log(`\nFiltering (${CATALOG.length} fixtures)`);
+  const parsed = parseFilters(new URLSearchParams("minStipend=0"));
+  check("an explicit ₹0 floor parses back as 0", parsed.minStipend === 0);
 
-check(
-  "no filters returns everything",
-  applyFilters(CATALOG, DEFAULT_FILTERS).length === CATALOG.length,
-);
+  const absent = parseFilters(new URLSearchParams(""));
+  check("an absent floor parses as null", absent.minStipend === null);
+}
 
-const internships = applyFilters(CATALOG, f({ types: ["internship"] }));
-check(
-  "type filter returns only that type",
-  internships.length === 1 && internships[0].id === "a",
-);
+{
+  const f = parseFilters(
+    new URLSearchParams("q=a&type=INTERNSHIP,FULL_TIME&paid=1&sort=title"),
+  );
+  check("client active count sums list entries", countClientFilters(f) === 4);
+  check("sort is not counted as a filter", f.sort === "title");
+}
 
-const remote = applyFilters(CATALOG, f({ modes: ["remote"] }));
-check("mode filter returns only remote", remote.length === 2);
+{
+  const serialized = serializeFilters({
+    ...EMPTY_FILTERS,
+    types: ["INTERNSHIP"],
+    batches: [2027, 2028],
+  });
+  const server = parseExploreFilters(new URLSearchParams(serialized));
 
-check("keyword search matches skills", applyFilters(CATALOG, f({ q: "react" })).length === 2);
+  check(
+    "client URLs are readable by the server parser",
+    server.types?.join(",") === "INTERNSHIP" &&
+      server.gradBatches?.join(",") === "2027,2028",
+    serialized,
+  );
+}
 
-const twoTerms = applyFilters(CATALOG, f({ q: "frontend react" }));
-check(
-  "multi-term search requires every term",
-  twoTerms.length === 1 && twoTerms[0].id === "a",
-);
-
-const paid = applyFilters(CATALOG, f({ minStipend: 100_000 }));
-check(
-  "stipend floor excludes prize-based and lower-paid",
-  paid.length === 1 && paid[0].id === "b",
-);
-
-check(
-  "graduation batch filter matches eligibility",
-  applyFilters(CATALOG, f({ batches: [2028] })).length === 1,
-);
-
-check(
-  "no-experience toggle excludes entry and mid",
-  applyFilters(CATALOG, f({ noExperienceOnly: true })).every(
-    (o) => o.experienceLevel === "none",
-  ),
-);
-
-check(
-  "deadline window excludes anything later",
-  applyFilters(CATALOG, f({ deadlineWithin: 7 })).length === 2,
-);
-
-check(
-  "a listing with no stated deadline is excluded by a deadline window",
-  !applyFilters(CATALOG, f({ deadlineWithin: 30 })).some((o) => o.id === "d"),
-);
-
-check(
-  "freshness window excludes older postings",
-  applyFilters(CATALOG, f({ postedWithin: 3 })).every(
-    (o) => o.postedDaysAgo <= 3,
-  ),
-);
-
-check(
-  'branch filter honours listings marked "Any"',
-  applyFilters(CATALOG, f({ branches: ["Mechanical"] })).every(
-    (o) => o.branches.includes("Any") || o.branches.includes("Mechanical"),
-  ),
-);
-
-/* ---------------------------- Combined filters ---------------------------- */
-
-console.log("\nCombined filters");
-
-const combo = applyFilters(
-  CATALOG,
-  f({ types: ["internship"], modes: ["remote"], skills: ["React"] }),
-);
-check(
-  "type + mode + skill stack (AND across dimensions)",
-  combo.length === 1 && combo[0].id === "a",
-);
-
-check(
-  "combining narrows rather than widens",
-  combo.length <= internships.length && combo.length <= remote.length,
-);
-
-check(
-  "contradictory filters return empty, not everything",
-  applyFilters(CATALOG, f({ types: ["hackathon"], minStipend: 150_000 }))
-    .length === 0,
-);
-
-/* ------------------------------ URL round-trip ---------------------------- */
-
-console.log("\nURL round-trip");
-
-const rich = f({
-  q: "engineer",
-  company: "Northwind",
-  location: "Bengaluru",
-  types: ["internship", "full-time"],
-  modes: ["hybrid"],
-  skills: ["React", "TypeScript"],
-  batches: [2026, 2027],
-  degrees: ["B.Tech"],
-  branches: ["CSE"],
-  experience: ["none"],
-  sources: ["LinkedIn"],
-  roleCategories: ["engineering"],
-  minStipend: 20_000,
-  maxStipend: 150_000,
-  deadlineWithin: 14,
-  postedWithin: 7,
-  noExperienceOnly: true,
-});
-
-check(
-  "every filter survives serialise → parse",
-  stable(parseFilters(new URLSearchParams(serializeFilters(rich)))) ===
-    stable(rich),
-);
-
-check(
-  "default filters serialise to an empty query string",
-  serializeFilters(DEFAULT_FILTERS) === "",
-);
-
-check(
-  "active filter count counts each selected value",
-  countActiveFilters(rich) === 20,
-  `got ${countActiveFilters(rich)}`,
-);
-
-// Regression: Number(null) is 0, so a missing `max` once parsed as a 0 ceiling
-// and hid every salaried listing.
-check(
-  "an empty URL parses to exactly the default filters",
-  stable(parseFilters(new URLSearchParams(""))) === stable(DEFAULT_FILTERS),
-);
-
-check(
-  "an empty URL returns the whole catalog",
-  applyFilters(CATALOG, parseFilters(new URLSearchParams(""))).length ===
-    CATALOG.length,
-);
-
-check(
-  "garbage params fall back to defaults",
-  stable(parseFilters(new URLSearchParams("min=abc&closing=xyz"))) ===
-    stable(DEFAULT_FILTERS),
-);
-
-/* -------------------------------- Sorting --------------------------------- */
-
-console.log("\nSorting");
-
-const byDeadline = sortOpportunities(CATALOG, "deadline");
-check(
-  "closing-soonest is ascending by days left",
-  byDeadline.every(
-    (o, i) => i === 0 || byDeadline[i - 1].deadlineInDays <= o.deadlineInDays,
-  ),
-);
-check(
-  "a listing with no deadline sorts last",
-  byDeadline[byDeadline.length - 1].id === "d",
-);
-
-const byNewest = sortOpportunities(CATALOG, "newest");
-check(
-  "recently-posted is ascending by days since posting",
-  byNewest.every(
-    (o, i) => i === 0 || byNewest[i - 1].postedDaysAgo <= o.postedDaysAgo,
-  ),
-);
-
-const byStipend = sortOpportunities(CATALOG, "stipend");
-check(
-  "highest-stipend is descending, unknown last",
-  byStipend.every(
-    (o, i) =>
-      i === 0 || (byStipend[i - 1].stipendMax ?? -1) >= (o.stipendMax ?? -1),
-  ),
-);
-
-const byPopular = sortOpportunities(CATALOG, "popular");
-check(
-  "most-applicants is descending, unknown last",
-  byPopular.every(
-    (o, i) =>
-      i === 0 || (byPopular[i - 1].applicants ?? -1) >= (o.applicants ?? -1),
-  ),
-);
-
-check(
-  "sorting preserves the result count",
-  byDeadline.length === CATALOG.length && byStipend.length === CATALOG.length,
-);
-
-check(
-  "stipend bounds are coherent across fixtures",
-  CATALOG.every(
-    (o) =>
-      (o.stipendMin === null) === (o.stipendMax === null) &&
-      (o.stipendMin === null || o.stipendMin <= o.stipendMax!) &&
-      (o.stipendMax === null || o.stipendMax <= STIPEND_MAX),
-  ),
-);
-
-/* ------------------------------- Repository ------------------------------- */
-
-console.log("\nRepository");
-
-check("setCatalog populates the store", getAllOpportunities().length === 4);
-check("getOpportunity finds by id", getOpportunity("b")?.company === "Helio");
-
-upsertOpportunities([fixture({ id: "b", company: "Helio Systems" })]);
-check(
-  "upsert replaces a listing with a matching id",
-  getAllOpportunities().length === 4 &&
-    getOpportunity("b")?.company === "Helio Systems",
-);
-
-upsertOpportunities([fixture({ id: "e", company: "New Co" })]);
-check("upsert appends a new listing", getAllOpportunities().length === 5);
-
-/* --------------------------------- Result --------------------------------- */
+/* -------------------------------------------------------------------------- */
 
 console.log(
-  failures === 0 ? "\nAll checks passed.\n" : `\n${failures} check(s) FAILED.\n`,
+  failures === 0
+    ? "\nAll filter checks passed."
+    : `\n${failures} filter ${failures === 1 ? "check" : "checks"} failed.`,
 );
 
 process.exit(failures === 0 ? 0 : 1);

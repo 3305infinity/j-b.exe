@@ -1,0 +1,155 @@
+import type { Prisma } from "@prisma/client";
+
+import type { ExploreFilters } from "@/server/catalog/query";
+
+/**
+ * The Explore `where` clause.
+ *
+ * Kept in its own module, free of `server-only` and of any database handle,
+ * so the clause can be built and asserted on by a plain Node test. The rule
+ * it encodes is subtle enough to be worth testing directly:
+ *
+ *   **Unknown is not a match.** A listing whose employer stated no graduation
+ *   batch is excluded by a batch filter rather than included "just in case",
+ *   and a listing with no disclosed stipend is excluded by a stipend floor
+ *   rather than treated as ₹0. Showing someone a role they cannot actually
+ *   apply for is worse than showing them fewer roles.
+ *
+ * `degrees`/`branches` are the one exception, because a listing that
+ * explicitly says "Any" really does match every selection.
+ */
+
+export const VISIBLE = ["NEW", "ACTIVE", "REOPENED"] as const;
+
+function daysFromNow(days: number): Date {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return date;
+}
+
+function daysAgo(days: number): Date {
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  return date;
+}
+
+export function buildWhere(filters: ExploreFilters): Prisma.OpportunityWhereInput {
+  const and: Prisma.OpportunityWhereInput[] = [
+    { lifecycle: { in: (filters.lifecycles ?? VISIBLE) as never[] } },
+  ];
+
+  if (filters.q) {
+    and.push({
+      OR: [
+        { title: { contains: filters.q, mode: "insensitive" } },
+        { company: { name: { contains: filters.q, mode: "insensitive" } } },
+        { location: { contains: filters.q, mode: "insensitive" } },
+        { skills: { hasSome: [filters.q] } },
+      ],
+    });
+  }
+
+  if (filters.types?.length) and.push({ type: { in: filters.types as never[] } });
+  if (filters.modes?.length) and.push({ mode: { in: filters.modes as never[] } });
+  if (filters.companySlug) and.push({ company: { slug: filters.companySlug } });
+
+  if (filters.roleCategories?.length) {
+    and.push({ roleCategory: { in: filters.roleCategories as never[] } });
+  }
+
+  if (filters.location) {
+    and.push({ location: { contains: filters.location, mode: "insensitive" } });
+  }
+
+  if (filters.sources?.length) {
+    and.push({ sources: { some: { sourceId: { in: filters.sources } } } });
+  }
+
+  if (filters.experienceLevels?.length) {
+    and.push({ experienceLevel: { in: filters.experienceLevels as never[] } });
+  }
+
+  if (filters.noExperienceOnly) {
+    and.push({ experienceLevel: "NONE" as never });
+  }
+
+  // A stated deadline only. A listing with none cannot be shown to close
+  // within a window it never declared.
+  if (filters.deadlineWithinDays !== undefined) {
+    and.push({
+      deadline: { not: null, lte: daysFromNow(filters.deadlineWithinDays) },
+    });
+  }
+
+  if (filters.postedWithinDays !== undefined) {
+    and.push({ postedAt: { not: null, gte: daysAgo(filters.postedWithinDays) } });
+  }
+
+  /* --- compensation: undisclosed never satisfies a floor --------------- */
+  if (filters.paidOnly) {
+    and.push({ intelligence: { compensationKind: "PAID" as never } });
+  }
+
+  if (filters.minMonthlyInr !== undefined) {
+    and.push({
+      intelligence: {
+        compensationKind: "PAID" as never,
+        monthlyInrMax: { not: null, gte: filters.minMonthlyInr },
+      },
+    });
+  }
+
+  if (filters.maxMonthlyInr !== undefined) {
+    and.push({
+      intelligence: {
+        compensationKind: "PAID" as never,
+        monthlyInrMin: { not: null, lte: filters.maxMonthlyInr },
+      },
+    });
+  }
+
+  /* --- eligibility: stated requirements only --------------------------- */
+  if (filters.gradBatches?.length) {
+    and.push({
+      intelligence: { gradBatches: { hasSome: filters.gradBatches } },
+    });
+  }
+
+  // "Any" genuinely matches everything, so it is included alongside the
+  // specific selections.
+  if (filters.degrees?.length) {
+    and.push({
+      intelligence: { degrees: { hasSome: [...filters.degrees, "Any"] } },
+    });
+  }
+  if (filters.branches?.length) {
+    and.push({
+      intelligence: { branches: { hasSome: [...filters.branches, "Any"] } },
+    });
+  }
+
+  /* --- skills: must be a stated requirement, never an inferred one ----- */
+  if (filters.requiredSkillIds?.length) {
+    for (const skillId of filters.requiredSkillIds) {
+      and.push({
+        intelligence: {
+          skills: {
+            some: {
+              skillId,
+              requirement: { in: ["REQUIRED", "PREFERRED"] as never[] },
+            },
+          },
+        },
+      });
+    }
+  }
+
+  if (filters.extractedOnly) {
+    and.push({
+      intelligence: { status: { in: ["COMPLETE", "PARTIAL"] as never[] } },
+    });
+  }
+
+  return { AND: and };
+}
+

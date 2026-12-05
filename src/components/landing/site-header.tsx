@@ -97,7 +97,7 @@ export function SiteHeader() {
                   ? `${count} saved ${count === 1 ? "opportunity" : "opportunities"}`
                   : "Nothing saved yet",
                 count > 0
-                  ? "Saved items live in your browser. My Applications will list them in a later release."
+                  ? "Open Saved to see your shortlist with its deadlines."
                   : "Tap the bookmark icon on any card to save it here.",
               )
             }

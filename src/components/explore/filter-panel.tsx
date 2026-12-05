@@ -12,7 +12,8 @@ import {
   useResetOnChange,
 } from "@/hooks/use-debounced-field";
 import { useFilters } from "@/hooks/use-filters";
-import { getCompanies, getLocations, getSources } from "@/lib/repository";
+import type { Facets } from "@/lib/api";
+import { toDbEnum } from "@/lib/enums";
 import {
   BRANCHES,
   DEADLINE_WINDOWS,
@@ -27,6 +28,16 @@ import {
   TYPES,
 } from "@/lib/taxonomy";
 import { cn, formatInr } from "@/lib/utils";
+
+/**
+ * The Explore filter rail.
+ *
+ * Vocabularies that the database constrains (companies, locations, source
+ * platforms) come from the server's facets, so the panel only ever offers
+ * values that actually exist. The fixed taxonomies (types, degrees, batches)
+ * stay local, and a count is shown beside an option only when the server
+ * supplied one — an option with no count is not labelled "0".
+ */
 
 /** Collapsible filter group. */
 function Group({
@@ -107,34 +118,93 @@ function DebouncedInput({
   );
 }
 
-export function FilterPanel({ onDone }: { onDone?: () => void }) {
+/** A pill-style toggle used by the tag-like groups. */
+function Pill({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        "rounded-md border px-2 py-1 text-[11.5px] transition-colors",
+        active
+          ? "border-brand/50 bg-brand/20 text-foreground"
+          : "border-line bg-foreground/[0.02] text-muted hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function FilterPanel({
+  facets,
+  onDone,
+}: {
+  facets?: Facets;
+  onDone?: () => void;
+}) {
   const { filters, setFilters, toggleValue, activeCount, reset } = useFilters();
 
-  // Derived from the live catalog, so these fill in once ingestion runs.
-  const companies = getCompanies();
-  const locations = getLocations();
-  const sources = getSources();
+  // Memoised so the fallback `[]` does not create a new array each render and
+  // invalidate every callback that closes over it.
+  const companies = React.useMemo(() => facets?.companies ?? [], [facets]);
+  const locations = React.useMemo(() => facets?.locations ?? [], [facets]);
+  const sources = React.useMemo(() => facets?.sources ?? [], [facets]);
+
+  // The slider needs concrete numbers; the filter itself stays nullable so
+  // "no floor set" and "a floor of ₹0" remain different things.
+  const minStipend = filters.minStipend ?? 0;
+  const maxStipend = filters.maxStipend ?? STIPEND_MAX;
 
   const [stipend, setStipend] = React.useState<[number, number]>([
-    filters.minStipend,
-    filters.maxStipend,
+    minStipend,
+    maxStipend,
   ]);
 
   // Keep the slider in step with external resets.
-  useResetOnChange(`${filters.minStipend}-${filters.maxStipend}`, () =>
-    setStipend([filters.minStipend, filters.maxStipend]),
+  useResetOnChange(`${minStipend}-${maxStipend}`, () =>
+    setStipend([minStipend, maxStipend]),
   );
 
-  const setQ = React.useCallback(
-    (q: string) => setFilters({ q }),
-    [setFilters],
-  );
-  const setCompany = React.useCallback(
-    (company: string) => setFilters({ company }),
-    [setFilters],
-  );
+  const setQ = React.useCallback((q: string) => setFilters({ q }), [setFilters]);
   const setLocation = React.useCallback(
     (location: string) => setFilters({ location }),
+    [setFilters],
+  );
+
+  /** A company name typed into the datalist is resolved back to its slug. */
+  const companyName =
+    companies.find((c) => c.slug === filters.company)?.name ?? filters.company;
+
+  const setCompany = React.useCallback(
+    (name: string) => {
+      const match = companies.find(
+        (c) => c.name.toLowerCase() === name.trim().toLowerCase(),
+      );
+      setFilters({ company: match?.slug ?? name.trim() });
+    },
+    [companies, setFilters],
+  );
+
+  const commitStipend = React.useCallback(
+    (v: number[]) => {
+      // Sliding back to an end of the range clears that bound rather than
+      // pinning it, so an undisclosed-stipend listing is not excluded by a
+      // bound the user never meant to set.
+      setFilters({
+        minStipend: v[0] <= 0 ? null : v[0],
+        maxStipend: v[1] >= STIPEND_MAX ? null : v[1],
+      });
+    },
     [setFilters],
   );
 
@@ -175,11 +245,11 @@ export function FilterPanel({ onDone }: { onDone?: () => void }) {
             <div>
               <Label className="mb-1.5">Company</Label>
               <DebouncedInput
-                value={filters.company}
+                value={companyName}
                 onCommit={setCompany}
                 placeholder="Any company"
                 listId="company-options"
-                options={companies}
+                options={companies.map((c) => c.name)}
               />
             </div>
             <div>
@@ -196,25 +266,39 @@ export function FilterPanel({ onDone }: { onDone?: () => void }) {
         </Group>
 
         <Group title="Opportunity type" count={filters.types.length} defaultOpen>
-          {TYPES.map((t) => (
-            <CheckboxRow
-              key={t.type}
-              checked={filters.types.includes(t.type)}
-              onCheckedChange={() => toggleValue("types", t.type)}
-              label={t.label}
-            />
-          ))}
+          {TYPES.map((t) => {
+            const value = toDbEnum(t.type);
+            const count = facets?.types.find((f) => f.value === value)?.count;
+            return (
+              <CheckboxRow
+                key={t.type}
+                checked={filters.types.includes(value)}
+                onCheckedChange={() => toggleValue("types", value)}
+                label={t.label}
+                hint={count !== undefined ? String(count) : undefined}
+              />
+            );
+          })}
         </Group>
 
         <Group title="Work mode" count={filters.modes.length} defaultOpen>
-          {MODES.map((m) => (
-            <CheckboxRow
-              key={m.value}
-              checked={filters.modes.includes(m.value)}
-              onCheckedChange={() => toggleValue("modes", m.value)}
-              label={m.label}
-            />
-          ))}
+          {MODES.map((m) => {
+            const value = toDbEnum(m.value);
+            const count = facets?.modes.find((f) => f.value === value)?.count;
+            return (
+              <CheckboxRow
+                key={m.value}
+                checked={filters.modes.includes(value)}
+                onCheckedChange={() => toggleValue("modes", value)}
+                label={m.label}
+                hint={count !== undefined ? String(count) : undefined}
+              />
+            );
+          })}
+          <p className="mt-2 text-[11.5px] text-muted-2">
+            Listings that never stated a work mode are excluded by this filter
+            rather than assumed.
+          </p>
         </Group>
 
         <Group title="Stipend / salary">
@@ -229,61 +313,74 @@ export function FilterPanel({ onDone }: { onDone?: () => void }) {
             step={5000}
             value={stipend}
             onValueChange={(v) => setStipend([v[0], v[1]])}
-            onValueCommit={(v) =>
-              setFilters({ minStipend: v[0], maxStipend: v[1] })
-            }
+            onValueCommit={commitStipend}
             aria-label="Stipend range"
           />
           <p className="mt-2 text-[11.5px] text-muted-2">
-            Prize-based listings drop out once a minimum is set.
+            Setting a range hides listings whose compensation the employer did
+            not disclose — undisclosed is not ₹0.
           </p>
-        </Group>
 
-        <Group title="Role category" count={filters.roleCategories.length}>
-          {ROLE_CATEGORIES.map((r) => (
-            <CheckboxRow
-              key={r.value}
-              checked={filters.roleCategories.includes(r.value)}
-              onCheckedChange={() => toggleValue("roleCategories", r.value)}
-              label={r.label}
+          <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-line bg-foreground/[0.02] p-2.5">
+            <span className="text-[12.5px] text-muted">
+              Disclosed pay only
+            </span>
+            <Switch
+              checked={filters.paidOnly}
+              onCheckedChange={(v) => setFilters({ paidOnly: v })}
+              aria-label="Only show listings with disclosed compensation"
             />
-          ))}
-        </Group>
-
-        <Group title="Skills" count={filters.skills.length}>
-          <div className="flex flex-wrap gap-1.5">
-            {SKILLS.map((s) => {
-              const active = filters.skills.includes(s);
-              return (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => toggleValue("skills", s)}
-                  aria-pressed={active}
-                  className={cn(
-                    "rounded-md border px-2 py-1 text-[11.5px] transition-colors",
-                    active
-                      ? "border-brand/50 bg-brand/20 text-foreground"
-                      : "border-line bg-foreground/[0.02] text-muted hover:text-foreground",
-                  )}
-                >
-                  {s}
-                </button>
-              );
-            })}
           </div>
         </Group>
 
-        <Group title="Experience" count={filters.experience.length}>
-          {EXPERIENCE_LEVELS.map((e) => (
-            <CheckboxRow
-              key={e.value}
-              checked={filters.experience.includes(e.value)}
-              onCheckedChange={() => toggleValue("experience", e.value)}
-              label={e.label}
-              hint={e.hint}
-            />
-          ))}
+        <Group title="Role category" count={filters.roleCategories.length}>
+          {ROLE_CATEGORIES.map((r) => {
+            const value = toDbEnum(r.value);
+            return (
+              <CheckboxRow
+                key={r.value}
+                checked={filters.roleCategories.includes(value)}
+                onCheckedChange={() => toggleValue("roleCategories", value)}
+                label={r.label}
+              />
+            );
+          })}
+        </Group>
+
+        <Group title="Skills" count={filters.skills.length}>
+          <p className="mb-2 text-[11.5px] text-muted-2">
+            Matches only skills the employer stated. Skills we inferred from a
+            description never satisfy this filter.
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {SKILLS.map((s) => (
+              <Pill
+                key={s}
+                active={filters.skills.includes(s)}
+                onClick={() => toggleValue("skills", s)}
+              >
+                {s}
+              </Pill>
+            ))}
+          </div>
+        </Group>
+
+        <Group title="Experience" count={filters.experienceLevels.length}>
+          {EXPERIENCE_LEVELS.map((e) => {
+            const value = toDbEnum(e.value);
+            const count = facets?.experienceLevels.find(
+              (f) => f.value === value,
+            )?.count;
+            return (
+              <CheckboxRow
+                key={e.value}
+                checked={filters.experienceLevels.includes(value)}
+                onCheckedChange={() => toggleValue("experienceLevels", value)}
+                label={e.label}
+                hint={count !== undefined ? `${e.hint} · ${count}` : e.hint}
+              />
+            );
+          })}
 
           <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-line bg-foreground/[0.02] p-2.5">
             <span className="text-[12.5px] text-muted">
@@ -298,26 +395,19 @@ export function FilterPanel({ onDone }: { onDone?: () => void }) {
         </Group>
 
         <Group title="Graduation batch" count={filters.batches.length}>
+          <p className="mb-2 text-[11.5px] text-muted-2">
+            Only listings that stated a batch are matched.
+          </p>
           <div className="flex flex-wrap gap-1.5">
-            {GRAD_BATCHES.map((b) => {
-              const active = filters.batches.includes(b);
-              return (
-                <button
-                  key={b}
-                  type="button"
-                  onClick={() => toggleValue("batches", b)}
-                  aria-pressed={active}
-                  className={cn(
-                    "rounded-md border px-2.5 py-1 text-[12px] transition-colors",
-                    active
-                      ? "border-brand/50 bg-brand/20 text-foreground"
-                      : "border-line bg-foreground/[0.02] text-muted hover:text-foreground",
-                  )}
-                >
-                  {b}
-                </button>
-              );
-            })}
+            {GRAD_BATCHES.map((b) => (
+              <Pill
+                key={b}
+                active={filters.batches.includes(b)}
+                onClick={() => toggleValue("batches", b)}
+              >
+                {b}
+              </Pill>
+            ))}
           </div>
         </Group>
 
@@ -327,117 +417,88 @@ export function FilterPanel({ onDone }: { onDone?: () => void }) {
         >
           <Label className="mb-1.5 text-muted-2">Degree</Label>
           <div className="mb-3 flex flex-wrap gap-1.5">
-            {DEGREES.map((d) => {
-              const active = filters.degrees.includes(d);
-              return (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => toggleValue("degrees", d)}
-                  aria-pressed={active}
-                  className={cn(
-                    "rounded-md border px-2 py-1 text-[11.5px] transition-colors",
-                    active
-                      ? "border-brand/50 bg-brand/20 text-foreground"
-                      : "border-line bg-foreground/[0.02] text-muted hover:text-foreground",
-                  )}
-                >
-                  {d}
-                </button>
-              );
-            })}
+            {DEGREES.map((d) => (
+              <Pill
+                key={d}
+                active={filters.degrees.includes(d)}
+                onClick={() => toggleValue("degrees", d)}
+              >
+                {d}
+              </Pill>
+            ))}
           </div>
 
           <Label className="mb-1.5 text-muted-2">Branch</Label>
           <div className="flex flex-wrap gap-1.5">
-            {BRANCHES.map((b) => {
-              const active = filters.branches.includes(b);
-              return (
-                <button
-                  key={b}
-                  type="button"
-                  onClick={() => toggleValue("branches", b)}
-                  aria-pressed={active}
-                  className={cn(
-                    "rounded-md border px-2 py-1 text-[11.5px] transition-colors",
-                    active
-                      ? "border-brand/50 bg-brand/20 text-foreground"
-                      : "border-line bg-foreground/[0.02] text-muted hover:text-foreground",
-                  )}
-                >
-                  {b}
-                </button>
-              );
-            })}
+            {BRANCHES.map((b) => (
+              <Pill
+                key={b}
+                active={filters.branches.includes(b)}
+                onClick={() => toggleValue("branches", b)}
+              >
+                {b}
+              </Pill>
+            ))}
           </div>
         </Group>
 
         <Group title="Deadline">
           <div className="flex flex-wrap gap-1.5">
             {DEADLINE_WINDOWS.map((w) => {
-              const active = filters.deadlineWithin === w.value;
+              const active = filters.closingWithinDays === w.value;
               return (
-                <button
+                <Pill
                   key={w.value}
-                  type="button"
+                  active={active}
                   onClick={() =>
-                    setFilters({ deadlineWithin: active ? null : w.value })
+                    setFilters({ closingWithinDays: active ? null : w.value })
                   }
-                  aria-pressed={active}
-                  className={cn(
-                    "rounded-md border px-2.5 py-1 text-[12px] transition-colors",
-                    active
-                      ? "border-brand/50 bg-brand/20 text-foreground"
-                      : "border-line bg-foreground/[0.02] text-muted hover:text-foreground",
-                  )}
                 >
                   Within {w.label}
-                </button>
+                </Pill>
               );
             })}
           </div>
+          <p className="mt-2 text-[11.5px] text-muted-2">
+            Most listings carry no stated deadline; those are excluded here.
+          </p>
         </Group>
 
         <Group title="Recently posted">
           <div className="flex flex-wrap gap-1.5">
             {FRESHNESS_WINDOWS.map((w) => {
-              const active = filters.postedWithin === w.value;
+              const active = filters.postedWithinDays === w.value;
               return (
-                <button
+                <Pill
                   key={w.value}
-                  type="button"
+                  active={active}
                   onClick={() =>
-                    setFilters({ postedWithin: active ? null : w.value })
+                    setFilters({ postedWithinDays: active ? null : w.value })
                   }
-                  aria-pressed={active}
-                  className={cn(
-                    "rounded-md border px-2.5 py-1 text-[12px] transition-colors",
-                    active
-                      ? "border-brand/50 bg-brand/20 text-foreground"
-                      : "border-line bg-foreground/[0.02] text-muted hover:text-foreground",
-                  )}
                 >
                   {w.label}
-                </button>
+                </Pill>
               );
             })}
           </div>
         </Group>
 
         <Group title="Source platform" count={filters.sources.length}>
-          {sources.length === 0 && (
+          {sources.length === 0 ? (
             <p className="text-[12px] text-muted-2">
-              No sources connected yet.
+              No sources have produced listings yet.
             </p>
+          ) : (
+            sources.map((s) => (
+              <CheckboxRow
+                key={s.value}
+                checked={filters.sources.includes(s.value)}
+                onCheckedChange={() => toggleValue("sources", s.value)}
+                label={s.value}
+                hint={String(s.count)}
+              />
+            ))
           )}
-          {sources.map((s) => (
-            <CheckboxRow
-              key={s}
-              checked={filters.sources.includes(s)}
-              onCheckedChange={() => toggleValue("sources", s)}
-              label={s}
-            />
-          ))}
         </Group>
       </div>
 

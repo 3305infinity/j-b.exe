@@ -1,11 +1,18 @@
 "use client";
 
 import * as React from "react";
-import { Compass, Database, SearchX, SlidersHorizontal } from "lucide-react";
+import useSWR from "swr";
+import {
+  AlertTriangle,
+  Compass,
+  Database,
+  SearchX,
+  SlidersHorizontal,
+} from "lucide-react";
 
 import { ActiveFilterChips } from "@/components/explore/active-filter-chips";
 import { FilterPanel } from "@/components/explore/filter-panel";
-import { OpportunityRow } from "@/components/explore/opportunity-row";
+import { JobCard } from "@/components/explore/job-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogTitle, SheetContent } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/input";
@@ -18,13 +25,22 @@ import {
   useDebouncedField,
   useResetOnChange,
 } from "@/hooks/use-debounced-field";
-import { useFilters } from "@/hooks/use-filters";
-import { SORTS, type SortKey } from "@/lib/filters";
-import { getAllOpportunities, searchOpportunities } from "@/lib/repository";
+import { useFilters, type Filters } from "@/hooks/use-filters";
+import { fetcher, type JobsResponse } from "@/lib/api";
+import { toDbEnum } from "@/lib/enums";
 import { TYPES } from "@/lib/taxonomy";
 import { cn, pluralize } from "@/lib/utils";
 
-const PAGE_SIZE = 8;
+/**
+ * Explore.
+ *
+ * Every listing comes from `/api/opportunities`, which filters and paginates
+ * in SQL — the browser never downloads the catalog. A failed request is shown
+ * as a failed request; there is no placeholder data to fall back to, because a
+ * fabricated listing is worse than an error message.
+ */
+
+const PAGE_SIZE = 20;
 
 /** Search box that writes to the URL once typing settles. */
 function SearchField() {
@@ -34,14 +50,14 @@ function SearchField() {
     (q: string) => setFilters({ q }),
     [setFilters],
   );
-  const [local, setLocal] = useDebouncedField(filters.q, commit);
+  const [local, setLocal] = useDebouncedField(filters.q, commit, 350);
 
   return (
     <Input
       type="search"
       value={local}
       onChange={(e) => setLocal(e.target.value)}
-      placeholder="Search by role, company or skill…"
+      placeholder="Search by role, company or location…"
       aria-label="Search opportunities"
       className="h-11"
     />
@@ -49,38 +65,41 @@ function SearchField() {
 }
 
 export function ExploreClient() {
-  const { filters, sort, setSort, toggleValue, activeCount, reset } =
+  const { filters, queryString, activeCount, toggleValue, reset, setFilters } =
     useFilters();
 
-  const [visible, setVisible] = React.useState(PAGE_SIZE);
+  const [limit, setLimit] = React.useState(PAGE_SIZE);
   const [sheetOpen, setSheetOpen] = React.useState(false);
 
-  // Read per render so the page fills in as soon as ingestion populates it.
-  const total = getAllOpportunities().length;
+  // Collapse back to the first page whenever the query changes, so "show more"
+  // never carries an old page count into a new search.
+  useResetOnChange(queryString, () => setLimit(PAGE_SIZE));
 
-  const results = React.useMemo(
-    () => searchOpportunities(filters, sort),
-    [filters, sort],
+  const url = `/api/opportunities?${queryString}${
+    queryString ? "&" : ""
+  }limit=${limit}&facets=true`;
+
+  const { data, error, isLoading, isValidating, mutate } = useSWR<JobsResponse>(
+    url,
+    fetcher,
+    { keepPreviousData: true, revalidateOnFocus: false },
   );
 
-  // Collapse back to one page whenever the result set changes.
-  useResetOnChange(
-    `${results.length}-${sort}-${activeCount}-${filters.q}`,
-    () => setVisible(PAGE_SIZE),
-  );
+  const items = data?.items ?? [];
+  const total = data?.pagination.total ?? 0;
+  const hasMore = data?.pagination.hasMore ?? false;
 
-  const shown = results.slice(0, visible);
+  // Only on the very first load. A filter change keeps the previous list
+  // visible and dimmed instead of flashing an empty page.
+  const showSkeleton = isLoading && !data;
+  const refreshing = isValidating && Boolean(data);
 
   return (
     <div className="space-y-6">
       <PageHeader
         icon={Compass}
         title="Discover"
-        description={
-          total === 0
-            ? "No sources are connected yet, so the catalog is empty. Filters and search are live and will work the moment listings are ingested."
-            : `Search ${total} opportunities across ten categories. Filters stack, and the URL updates so you can bookmark or share any view.`
-        }
+        description="Everything here was collected from a real source and links back to the original posting. Filters run on the server, and the URL updates so any search can be shared."
       />
 
       {/* Search + sort */}
@@ -105,30 +124,36 @@ export function ExploreClient() {
           </Button>
 
           <Select
-            value={sort}
-            onChange={(e) => setSort(e.target.value as SortKey)}
+            value={filters.sort}
+            onChange={(e) =>
+              setFilters({ sort: e.target.value as Filters["sort"] })
+            }
             aria-label="Sort results"
             className="h-11 w-full sm:w-[180px]"
           >
-            {SORTS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
+            <option value="recent">Recently seen</option>
+            <option value="deadline">Closing soonest</option>
+            <option value="title">Title A–Z</option>
           </Select>
         </div>
       </div>
 
-      {/* Quick type chips */}
+      {/* Quick type chips. Counts come from the server's facets — never a
+          decorative number made up to fill the space. */}
       <div className="scrollbar-none -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
         {TYPES.map((t) => {
-          const active = filters.types.includes(t.type);
+          const value = toDbEnum(t.type);
+          const active = filters.types.includes(value);
           const Icon = t.icon;
+          const count = data?.facets?.types.find(
+            (f) => f.value === value,
+          )?.count;
+
           return (
             <button
               key={t.type}
               type="button"
-              onClick={() => toggleValue("types", t.type)}
+              onClick={() => toggleValue("types", value)}
               aria-pressed={active}
               className={cn(
                 "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors",
@@ -139,6 +164,9 @@ export function ExploreClient() {
             >
               <Icon className={cn("size-3.5", active ? "" : t.accent)} />
               {t.label}
+              {count !== undefined && count > 0 && (
+                <span className="text-[11px] text-muted-2">{count}</span>
+              )}
             </button>
           );
         })}
@@ -148,34 +176,68 @@ export function ExploreClient() {
         {/* Desktop filters */}
         <aside className="hidden lg:block">
           <div className="sticky top-[88px] max-h-[calc(100vh-112px)] rounded-2xl border border-line bg-surface/50 p-4">
-            <FilterPanel />
+            <FilterPanel facets={data?.facets} />
           </div>
         </aside>
 
         {/* Results */}
         <div className="min-w-0 space-y-4">
-          <ActiveFilterChips />
+          <ActiveFilterChips facets={data?.facets} />
 
-          <p className="text-[13px] text-muted">
-            <span className="font-semibold text-foreground">
-              {results.length}
-            </span>{" "}
-            {pluralize(results.length, "result")}
-            {activeCount > 0 && total > 0 && ` of ${total}`}
-          </p>
+          {!error && (
+            <p className="text-[13px] text-muted" aria-live="polite">
+              {showSkeleton ? (
+                "Searching…"
+              ) : (
+                <>
+                  <span className="font-semibold text-foreground">{total}</span>{" "}
+                  {pluralize(total, "opportunity", "opportunities")}
+                  {activeCount > 0 && " matching your filters"}
+                  {refreshing && (
+                    <span className="ml-2 text-muted-2">updating…</span>
+                  )}
+                </>
+              )}
+            </p>
+          )}
 
-          {results.length === 0 ? (
+          {error && (
             <EmptyState
-              icon={total === 0 ? Database : SearchX}
+              icon={AlertTriangle}
+              title="Could not load opportunities"
+              description={
+                error instanceof Error
+                  ? error.message
+                  : "The search request failed."
+              }
+              action={
+                <Button variant="secondary" onClick={() => mutate()}>
+                  Try again
+                </Button>
+              }
+            />
+          )}
+
+          {showSkeleton && (
+            <div className="space-y-3">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <OpportunityCardSkeleton key={i} />
+              ))}
+            </div>
+          )}
+
+          {!error && !showSkeleton && items.length === 0 && (
+            <EmptyState
+              icon={activeCount > 0 ? SearchX : Database}
               title={
-                total === 0
-                  ? "The catalog is empty"
-                  : "Nothing matches those filters"
+                activeCount > 0
+                  ? "Nothing matches those filters"
+                  : "No opportunities yet"
               }
               description={
-                total === 0
-                  ? "No scraper adapters are registered yet. Once a source is connected and an ingestion run completes, listings appear here."
-                  : "Loosen a filter or two — the stipend floor and graduation batch are the usual culprits."
+                activeCount > 0
+                  ? "Try loosening one — the stipend floor and graduation batch are the usual culprits. A listing that never stated a requirement is left out of a filter on it, rather than guessed at."
+                  : "The catalog is empty. Listings appear here automatically once an ingestion run completes."
               }
               action={
                 activeCount > 0 ? (
@@ -185,21 +247,31 @@ export function ExploreClient() {
                 ) : undefined
               }
             />
-          ) : (
+          )}
+
+          {items.length > 0 && (
             <>
-              <div className="space-y-3">
-                {shown.map((o) => (
-                  <OpportunityRow key={o.id} opportunity={o} />
+              <div
+                className={cn(
+                  "space-y-3 transition-opacity",
+                  refreshing && "opacity-60",
+                )}
+              >
+                {items.map((job) => (
+                  <JobCard key={job.id} job={job} />
                 ))}
               </div>
 
-              {visible < results.length && (
+              {hasMore && (
                 <div className="flex justify-center pt-2">
                   <Button
                     variant="secondary"
-                    onClick={() => setVisible((v) => v + PAGE_SIZE)}
+                    disabled={isValidating}
+                    onClick={() => setLimit((v) => v + PAGE_SIZE)}
                   >
-                    Show {Math.min(PAGE_SIZE, results.length - visible)} more
+                    {isValidating
+                      ? "Loading…"
+                      : `Show ${Math.min(PAGE_SIZE, total - items.length)} more`}
                   </Button>
                 </div>
               )}
@@ -212,7 +284,10 @@ export function ExploreClient() {
       <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent side="bottom" className="p-4 pt-10">
           <DialogTitle className="sr-only">Filters</DialogTitle>
-          <FilterPanel onDone={() => setSheetOpen(false)} />
+          <FilterPanel
+            facets={data?.facets}
+            onDone={() => setSheetOpen(false)}
+          />
         </SheetContent>
       </Dialog>
     </div>

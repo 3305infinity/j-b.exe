@@ -11,12 +11,24 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { OrgMark } from "@/components/ui/opportunity-card";
-import { matchesQuery } from "@/lib/filters";
-import { getAllOpportunities } from "@/lib/repository";
-import { MODE_LABEL, TYPES, TYPE_META } from "@/lib/taxonomy";
-import { cn, formatDeadline, isUrgent } from "@/lib/utils";
+import useSWR from "swr";
 
-/** Cmd/Ctrl+K search over every demo listing. */
+import {
+  describeDeadline,
+  fetcher,
+  type JobsResponse,
+} from "@/lib/api";
+import { toDbEnum, toModeKey, toTypeKey } from "@/lib/enums";
+import { MODE_LABEL, TYPES, TYPE_META } from "@/lib/taxonomy";
+import { cn } from "@/lib/utils";
+
+/**
+ * Cmd/Ctrl+K search.
+ *
+ * Queries the real search API, debounced. A failed request says so instead of
+ * rendering an empty list, because "no results" and "the search broke" lead a
+ * user to opposite conclusions.
+ */
 export function GlobalSearch({
   open,
   onOpenChange,
@@ -28,14 +40,20 @@ export function GlobalSearch({
   const [query, setQuery] = React.useState("");
   const [activeIndex, setActiveIndex] = React.useState(0);
 
-  // Read per render so results appear as soon as the catalog is populated.
-  const all = getAllOpportunities();
+  const [debounced, setDebounced] = React.useState("");
 
-  const results = React.useMemo(
-    () =>
-      (query.trim() ? all.filter((o) => matchesQuery(o, query)) : []).slice(0, 7),
-    [query, all],
+  React.useEffect(() => {
+    const id = setTimeout(() => setDebounced(query.trim()), 250);
+    return () => clearTimeout(id);
+  }, [query]);
+
+  const { data, error, isLoading } = useSWR<JobsResponse>(
+    debounced ? `/api/opportunities?q=${encodeURIComponent(debounced)}&limit=7` : null,
+    fetcher,
+    { keepPreviousData: true, revalidateOnFocus: false },
   );
+
+  const results = data?.items ?? [];
 
   const go = React.useCallback(
     (href: string) => {
@@ -100,7 +118,7 @@ export function GlobalSearch({
                     <button
                       key={t.type}
                       type="button"
-                      onClick={() => go(`/explore?type=${t.type}`)}
+                      onClick={() => go(`/explore?type=${toDbEnum(t.type)}`)}
                       className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[12.5px] text-muted transition-colors hover:border-brand/40 hover:text-foreground"
                     >
                       <Icon className={cn("size-3.5", t.accent)} />
@@ -112,8 +130,10 @@ export function GlobalSearch({
             </div>
           ) : results.length === 0 ? (
             <p className="px-3.5 py-8 text-center text-[13.5px] text-muted">
-              {all.length === 0 ? (
-                <>No sources are connected yet, so there is nothing to search.</>
+              {isLoading ? (
+                <>Searching…</>
+              ) : error ? (
+                <>Search is unavailable right now. Please try again.</>
               ) : (
                 <>
                   Nothing matches{" "}
@@ -127,7 +147,10 @@ export function GlobalSearch({
           ) : (
             <>
               {results.map((o, i) => {
-                const Icon = TYPE_META[o.type].icon;
+                const meta = TYPE_META[toTypeKey(o.type)];
+                const Icon = meta?.icon;
+                const mode = toModeKey(o.mode);
+                const deadline = describeDeadline(o.deadline);
                 return (
                   <button
                     key={o.id}
@@ -145,18 +168,20 @@ export function GlobalSearch({
                         {o.title}
                       </span>
                       <span className="mt-0.5 flex items-center gap-1.5 truncate text-[11.5px] text-muted">
-                        <Icon className="size-3 shrink-0" />
-                        {o.company} · {MODE_LABEL[o.mode]} · {o.location}
+                        {Icon && <Icon className="size-3 shrink-0" />}
+                        {[o.company, mode ? MODE_LABEL[mode] : null, o.location]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </span>
                     </span>
                     <span
                       className={cn(
                         "flex shrink-0 items-center gap-1 text-[11.5px]",
-                        isUrgent(o.deadlineInDays) ? "text-warn" : "text-muted-2",
+                        deadline?.urgent ? "text-warn" : "text-muted-2",
                       )}
                     >
-                      <Clock className="size-3" />
-                      {formatDeadline(o.deadlineInDays)}
+                      {deadline && <Clock className="size-3" />}
+                      {deadline?.label ?? ""}
                     </span>
                   </button>
                 );

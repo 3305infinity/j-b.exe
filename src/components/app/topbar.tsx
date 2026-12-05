@@ -203,7 +203,7 @@ function UserMenu() {
           onSelect={() =>
             toast(
               "There is no account to sign out of",
-              "Everything persists in your browser only. Clear it from Settings.",
+              "Your data is tied to an anonymous session cookie, not a login. Clear it from Settings.",
             )
           }
         >

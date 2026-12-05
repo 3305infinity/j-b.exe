@@ -32,19 +32,29 @@ npm install
 npm run dev      # http://localhost:3000
 npm run build    # production build (strict)
 npm run lint     # eslint, including React Compiler rules
-npm run verify              # filters, sorting, repository
-npm run verify:ingestion    # 101 checks: connectors, dedupe, lifecycle
-npm run verify:intelligence # 167 checks: extraction, eligibility, LLM failure
+npm run verify              # 64 checks: URL filters and the SQL clause they build
+npm run verify:ingestion    # 104 checks: connectors, dedupe, lifecycle
+npm run verify:intelligence # 220 checks: extraction, eligibility, LLM failure
 npm run verify:all          # the three above, no infrastructure needed
 
 # Real infrastructure. Needs DATABASE_URL + REDIS_URL; no in-memory fallback.
 npm run verify:integration  # 65 checks against real PostgreSQL + Redis
 npm run verify:e2e          # the 9-stage journey, incl. a live ATS
+npm run verify:frontend     # 56 checks: the user journey over real HTTP
 npm run verify:groq         # the Groq provider; SKIPPED without GROQ_API_KEY
-npm run verify:real         # integration + e2e
+npm run verify:real         # integration + e2e + frontend
 ```
 
-No environment variables are needed to run it.
+`verify:frontend` drives the running app, so build and start it first:
+
+```bash
+npm run build && npm start
+npm run ingest              # the catalog must have listings
+npm run verify:frontend
+```
+
+The UI runs without environment variables, but with no `DATABASE_URL` the
+catalog is empty and every page says so rather than showing sample listings.
 
 ## The ingestion engine
 
@@ -276,7 +286,23 @@ without `REDIS_URL` everything still runs inline.
 | `/dashboard` | Deadlines, pipeline, shortlist |
 | `/insights` | Funnel, response rate, category breakdown |
 | `/profile` | Details, skills and preferences |
-| `/settings` | Appearance, notifications, local data |
+| `/settings` | Appearance, notifications, your stored data |
+
+Each page reads the API; none of them bundle a catalog. Filter state lives in
+the query string, so `/explore?type=INTERNSHIP&batch=2027&paid=1` is a
+shareable search that the server re-runs in SQL.
+
+### Product API
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/opportunities` | Filtered, paginated search; `?facets=true` adds counts |
+| `GET /api/opportunities/[id]` | One listing with its full evidence-bearing intelligence |
+| `GET/POST/DELETE /api/saved` | The shortlist. `?all=true` on DELETE clears it |
+| `GET/POST/DELETE /api/applications` | The tracker board |
+| `PATCH/DELETE /api/applications/[id]` | Stage, note, link, application date |
+| `GET/PATCH/DELETE /api/me` | Profile |
+| `GET /api/stats` | Catalog totals plus this session's own counts |
 
 ## Project structure
 
@@ -294,15 +320,20 @@ src/
 │   ├── applications/         the Kanban board
 │   ├── dashboard/ insights/ profile/ saved/ settings/
 │   └── providers/            toast + landing search context
-├── hooks/                    localStorage stores and URL filter state
+├── hooks/                    SWR data hooks + URL filter state
 ├── lib/
+│   ├── api.ts                client API types, fetcher, display formatters
+│   ├── explore-filters.ts    URL <-> filter state (pure, so it is testable)
+│   ├── enums.ts              database enum <-> UI key, in one place
 │   ├── types.ts              the domain model
 │   ├── taxonomy.ts           types, stages, filter vocabularies
-│   ├── filters.ts            parse / serialise / match / sort
-│   ├── repository.ts         the ONLY data access point
-│   └── sources/              adapter contract + normaliser (registry empty)
-├── server/queue.ts           BullMQ scaffolding (server-only)
-└── prisma/schema.prisma      the production database target
+│   └── sources/              adapter contract + normaliser
+├── server/
+│   ├── session.ts            the anonymous session cookie
+│   ├── catalog/              the read path: card/detail projections, where clause
+│   ├── ingestion/ intelligence/ pipeline/
+│   └── queue.ts              BullMQ scaffolding (server-only)
+└── prisma/schema.prisma      the production database
 ```
 
 ## What works today
@@ -314,16 +345,24 @@ Every control does what it says, against whatever the catalog contains:
   range, experience, deadline window, source, freshness, no-experience-only.
 - **Filter state lives in the URL**, so any view is linkable and survives
   reload. The landing page deep-links into it.
-- **Saving and tracking persist** to localStorage and start empty — no seeded
-  sample board, no sample profile.
+- **Saving, tracking and your profile persist to PostgreSQL**, keyed to an
+  anonymous session cookie, and start empty — no seeded board, no sample
+  profile.
+- **Apply and Track are separate actions.** Opening an employer's form never
+  writes to your board; only pressing Track does. A board that recorded
+  intentions as facts would be worse than no board.
 - **The Kanban board** drags between six stages, with arrow buttons and a
   per-card menu as accessible alternatives.
 - **Insights are computed entirely from your own board.** There are no
   illustrative figures on that page.
 - **Global search** (`Cmd/Ctrl+K`) with keyboard navigation.
 - **Theme toggle** persists with no flash on reload.
-- **Apply** opens the original posting when the source provides a URL, and
-  marks the listing as applied on your board.
+- **Apply** opens the employer's original posting in a new tab. The link is
+  always the source's own and is never synthesised.
+- **The detail page shows its working.** Required and preferred skills are the
+  employer's words; inferred skills sit in a separately labelled block that
+  says so. Every stated eligibility value is shown with the quote it came from,
+  and anything the posting did not mention reads "Not stated".
 
 ## Notable decisions
 
@@ -333,10 +372,15 @@ Suspense, which forced `/opportunities/[id]` to stream a 200 shell before
 job board, where listings disappear constantly, correct 404s matter more than
 partial prerendering. See the comment in `next.config.ts`.
 
-**Relative day offsets, not timestamps, at the view layer.** Listings carry ISO
-timestamps for provenance; the repository converts them to `deadlineInDays` /
-`postedDaysAgo` at the boundary. Components never read the clock during render,
-so server and client markup always agree.
+**Undisclosed and unpaid never collapse.** `describeCompensation` renders
+"Not disclosed" and "Unpaid" differently, and a stipend filter excludes
+undisclosed listings rather than treating them as ₹0. The same rule governs
+deadlines and eligibility: unknown is never a match, because showing someone a
+role they cannot apply for is worse than showing them fewer roles.
+
+**A failed request is reported, never papered over.** No view falls back to
+placeholder listings when the API fails, because a fabricated job is worse
+than an error message.
 
 **Chart colours are validated, not chosen by eye.** The categorical pair passes
 lightness-band, chroma-floor, colour-vision-deficiency separation and contrast
@@ -344,17 +388,18 @@ checks against each mode's surface. Dark mode has its own validated steps.
 
 ## Known gaps
 
-- The React UI (`/explore`, `/saved`, the opportunity detail page) still reads
-  the in-memory client catalog, not the persistent one. The **product APIs**
-  are wired to PostgreSQL and verified end to end; connecting the UI pages to
-  them is the remaining step.
 - **The Groq integration has never completed an authenticated call.** No API
   key was available, so `verify:groq` reports SKIPPED. The live endpoint and
   its 401 path *are* verified; the success path is covered only by stubs.
 - Only Greenhouse was used for end-to-end verification. The other five
   connectors are covered by the offline suite and by live fetches, but not by
   the full persist → queue → extract → API journey.
-- No authentication; profile and board are browser-local.
-- Prisma and BullMQ are wired but not connected.
+- **No authentication.** An anonymous session cookie stands in for sign-in, so
+  a user's data is tied to a browser rather than to them, and nothing is
+  password-protected. `src/server/session.ts` is a stepping stone, not a
+  security boundary.
+- Notification toggles are stored in the browser and nothing delivers
+  notifications yet; they are preferences for a feature that does not exist.
+- No drag-and-drop reordering within a Kanban column, and no undo on delete.
 - Light mode is functional but the product was designed dark-first.
 - Career Buddy (the AI assistant surface) is not built.

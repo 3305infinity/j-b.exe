@@ -1,0 +1,263 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import {
+  Bookmark,
+  Clock,
+  ExternalLink,
+  GraduationCap,
+  KanbanSquare,
+  MapPin,
+  Radio,
+  Wallet,
+} from "lucide-react";
+
+import { useToast } from "@/components/providers/toast-provider";
+import { Button } from "@/components/ui/button";
+import { OrgMark } from "@/components/ui/opportunity-card";
+import { useApplications } from "@/hooks/use-applications";
+import { useSaved } from "@/hooks/use-saved";
+import {
+  describeCompensation,
+  describeDeadline,
+  describeEligibility,
+  describePosted,
+  type JobCard as JobCardData,
+} from "@/lib/api";
+import { toModeKey, toTypeKey } from "@/lib/enums";
+import { MODE_LABEL, TYPE_META } from "@/lib/taxonomy";
+import { cn } from "@/lib/utils";
+
+function Meta({
+  icon: Icon,
+  children,
+  className,
+}: {
+  icon: typeof MapPin;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <span className={cn("flex items-center gap-1.5 text-[12.5px]", className)}>
+      <Icon className="size-3.5 shrink-0 text-muted-2" />
+      {children}
+    </span>
+  );
+}
+
+export function JobCard({ job }: { job: JobCardData }) {
+  const { isSaved, toggleSaved } = useSaved();
+  const { track, byOpportunity } = useApplications();
+  const { toast } = useToast();
+
+  const [busy, setBusy] = React.useState<"save" | "track" | null>(null);
+
+  const meta = TYPE_META[toTypeKey(job.type)];
+  const Icon = meta?.icon;
+  const saved = isSaved(job.id);
+  const tracked = byOpportunity(job.id);
+
+  const pay = describeCompensation(job.compensation);
+  const deadline = describeDeadline(job.deadline);
+  const posted = describePosted(job.postedAt);
+  const eligibility = describeEligibility(job.eligibility);
+  const mode = toModeKey(job.mode);
+
+  async function onSave() {
+    setBusy("save");
+    try {
+      await toggleSaved(job.id);
+    } catch (error) {
+      toast(
+        "Could not save",
+        error instanceof Error ? error.message : "Please try again.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /**
+   * Adds the job to the board at "Interested".
+   *
+   * Separate from Apply on purpose: opening an employer's form is not the
+   * same as having applied, so pressing Apply never writes to the tracker.
+   */
+  async function onTrack() {
+    setBusy("track");
+    try {
+      const result = await track(job.id, "interested");
+      toast(
+        result.alreadyTracked ? "Already on your board" : "Added to your board",
+        result.alreadyTracked
+          ? "You are already tracking this one."
+          : "Move it along as things progress.",
+      );
+    } catch (error) {
+      toast(
+        "Could not track",
+        error instanceof Error ? error.message : "Please try again.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <article className="group relative rounded-2xl border border-line bg-surface p-4 transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-[0_20px_50px_-32px_var(--brand)] sm:p-5">
+      <div className="flex gap-4">
+        <OrgMark mark={job.companyMark} className="size-12 shrink-0 text-[14px]" />
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            <div className="min-w-0">
+              <h3 className="text-[15.5px] font-semibold leading-snug text-foreground">
+                <Link
+                  href={`/opportunities/${job.id}`}
+                  className="outline-none after:absolute after:inset-0 after:content-[''] focus-visible:underline"
+                >
+                  {job.title}
+                </Link>
+              </h3>
+              <p className="mt-0.5 text-[13px] text-muted">
+                {job.company}
+                {job.sources.length > 0 && ` · via ${job.sources.join(", ")}`}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onSave}
+              disabled={busy === "save"}
+              aria-pressed={saved}
+              aria-label={saved ? "Remove from saved" : "Save opportunity"}
+              className={cn(
+                "relative z-10 rounded-lg border border-line p-2 transition-colors disabled:opacity-50",
+                saved
+                  ? "border-brand/40 bg-brand/15 text-brand-sky"
+                  : "text-muted-2 hover:border-line-strong hover:text-foreground",
+              )}
+            >
+              <Bookmark className={cn("size-4", saved && "fill-current")} />
+            </button>
+          </div>
+
+          {/* Badges */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {meta && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/35 bg-brand/15 px-2.5 py-0.5 text-[11.5px] font-medium text-brand-sky">
+                {Icon && <Icon className="size-3" />}
+                {meta.label}
+              </span>
+            )}
+
+            {mode && (
+              <span className="rounded-full border border-line bg-foreground/[0.04] px-2.5 py-0.5 text-[11.5px] text-muted">
+                {MODE_LABEL[mode]}
+              </span>
+            )}
+
+            {tracked && (
+              <span className="rounded-full border border-violet-400/30 bg-violet-400/10 px-2.5 py-0.5 text-[11.5px] font-medium text-violet-300">
+                On your board
+              </span>
+            )}
+
+            {job.intelligenceStatus === "NOT_EXTRACTED" && (
+              <span
+                className="rounded-full border border-line bg-foreground/[0.03] px-2.5 py-0.5 text-[11.5px] text-muted-2"
+                title="Requirements have not been extracted for this listing yet."
+              >
+                Details pending
+              </span>
+            )}
+          </div>
+
+          {/* Meta */}
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-muted">
+            <Meta icon={MapPin}>{job.location ?? "Location not stated"}</Meta>
+
+            <Meta
+              icon={Wallet}
+              className={cn(
+                pay.tone === "unknown" && "text-muted-2",
+                pay.tone === "unpaid" && "text-warn",
+              )}
+            >
+              <span title={pay.detail ?? undefined}>{pay.label}</span>
+            </Meta>
+
+            {deadline ? (
+              <Meta
+                icon={Clock}
+                className={deadline.urgent ? "font-medium text-warn" : undefined}
+              >
+                {deadline.label}
+              </Meta>
+            ) : (
+              <Meta icon={Clock} className="text-muted-2">
+                No deadline stated
+              </Meta>
+            )}
+
+            {posted && <Meta icon={Radio}>{posted}</Meta>}
+          </div>
+
+          {/* Skills the employer actually asked for. Inferred ones are never
+              shown here — they appear on the detail page, labelled. */}
+          {job.requiredSkills.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {job.requiredSkills.slice(0, 6).map((skill) => (
+                <span
+                  key={skill}
+                  className="rounded-md border border-line bg-foreground/[0.03] px-2 py-0.5 text-[11.5px] text-muted"
+                >
+                  {skill}
+                </span>
+              ))}
+              {job.requiredSkills.length > 6 && (
+                <span className="px-1 text-[11.5px] text-muted-2">
+                  +{job.requiredSkills.length - 6}
+                </span>
+              )}
+            </div>
+          )}
+
+          {eligibility && (
+            <div className="mt-3 flex items-start gap-1.5 text-[12px] text-muted-2">
+              <GraduationCap className="mt-px size-3.5 shrink-0" />
+              <span>{eligibility}</span>
+            </div>
+          )}
+
+          {/* Actions */}
+          <div className="relative z-10 mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+            <Button size="sm" asChild>
+              <a href={job.applicationUrl} target="_blank" rel="noopener noreferrer">
+                Apply on {job.sources[0] ?? "source"}
+                <ExternalLink />
+              </a>
+            </Button>
+
+            <Button size="sm" variant="secondary" asChild>
+              <Link href={`/opportunities/${job.id}`}>View details</Link>
+            </Button>
+
+            {!tracked && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={onTrack}
+                disabled={busy === "track"}
+              >
+                <KanbanSquare />
+                {busy === "track" ? "Adding…" : "Track"}
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}

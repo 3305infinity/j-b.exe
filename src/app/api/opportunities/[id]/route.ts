@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { createCatalog } from "@/server/catalog";
+import { toDetail } from "@/server/catalog/detail";
 
 export const dynamic = "force-dynamic";
 
@@ -34,59 +35,5 @@ export async function GET(
 
   const similar = withSimilar ? await catalog.getSimilar(job.id, 3) : [];
 
-  return NextResponse.json({
-    id: job.id,
-    slug: job.slug,
-    title: job.title,
-    company: {
-      id: job.companyId,
-      name: job.companyName,
-      slug: job.companySlug,
-      mark: job.companyMark,
-    },
-    type: job.type,
-    roleCategory: job.roleCategory,
-    location: job.location,
-    city: job.city,
-    country: job.country,
-    mode: job.mode,
-
-    salary: {
-      min: job.salaryMin,
-      max: job.salaryMax,
-      currency: job.salaryCurrency,
-      period: job.salaryPeriod,
-      raw: job.salaryRaw,
-    },
-
-    skills: job.skills,
-    deadline: job.deadline,
-    postedAt: job.postedAt,
-
-    /** Preserved verbatim from the source. */
-    description: {
-      text: job.descriptionText,
-      html: job.descriptionHtml,
-    },
-
-    /** The original link. Always the source's own. */
-    applicationUrl: job.applicationUrl,
-
-    lifecycle: job.lifecycle,
-    lastSeenAt: job.lastSeenAt,
-    lastVerifiedAt: job.lastVerifiedAt,
-
-    /** Every source that reported this job, with its own external id. */
-    sources: job.sources,
-
-    intelligenceStatus: job.intelligenceStatus,
-    intelligence: job.intelligence,
-
-    similar: similar.map((s) => ({
-      id: s.id,
-      title: s.title,
-      company: s.companyName,
-      applicationUrl: s.applicationUrl,
-    })),
-  });
+  return NextResponse.json(toDetail(job, similar));
 }

@@ -1,16 +1,18 @@
 "use client";
 
 import * as React from "react";
+import useSWR from "swr";
 import { ArrowRight, Clock, Play, Sparkles } from "lucide-react";
 
 import { useSearch } from "@/components/providers/search-provider";
 import { Button } from "@/components/ui/button";
 import { OrgMark } from "@/components/ui/opportunity-card";
 import { SearchBar } from "@/components/ui/search-bar";
-import { getTrending } from "@/lib/repository";
+import { describeDeadline, fetcher, type JobsResponse } from "@/lib/api";
+import { toTypeKey } from "@/lib/enums";
 import { TYPE_META, TYPES } from "@/lib/taxonomy";
 import { FEATURED_TYPES } from "@/lib/site";
-import { cn, formatDeadline, isUrgent } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 /** Anchor points for the drifting cards, keyed to the four hero samples. */
 const CARD_POSITIONS = [
@@ -23,8 +25,14 @@ const CARD_POSITIONS = [
 function FloatingCards() {
   const layerRef = React.useRef<HTMLDivElement>(null);
 
-  // Real listings only. An empty catalog means no cards, not invented ones.
-  const cards = getTrending(4);
+  // Real listings only. An empty catalog means no cards, not invented ones —
+  // decorative "sample" jobs in a hero would be indistinguishable from stock.
+  const { data } = useSWR<JobsResponse>(
+    "/api/opportunities?limit=4&sort=recent",
+    fetcher,
+    { revalidateOnFocus: false },
+  );
+  const cards = data?.items ?? [];
 
   // Pointer parallax, eased toward the cursor. Written to CSS custom
   // properties so React never re-renders during the animation.
@@ -73,8 +81,10 @@ function FloatingCards() {
     >
       {cards.map((o, i) => {
         const pos = CARD_POSITIONS[i];
-        const Icon = TYPE_META[o.type].icon;
-        const urgent = isUrgent(o.deadlineInDays);
+        if (!pos) return null;
+        const meta = TYPE_META[toTypeKey(o.type)];
+        const Icon = meta?.icon;
+        const deadline = describeDeadline(o.deadline);
 
         return (
           <div
@@ -103,18 +113,20 @@ function FloatingCards() {
 
               <div className="mt-3 flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand/15 px-2 py-0.5 text-[10.5px] font-medium text-brand-sky">
-                  <Icon className="size-2.5" />
-                  {TYPE_META[o.type].label}
+                  {Icon && <Icon className="size-2.5" />}
+                  {meta?.label ?? o.type}
                 </span>
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1 text-[10.5px]",
-                    urgent ? "text-warn" : "text-muted-2",
-                  )}
-                >
-                  <Clock className="size-2.5" />
-                  {formatDeadline(o.deadlineInDays)}
-                </span>
+                {deadline && (
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 text-[10.5px]",
+                      deadline.urgent ? "text-warn" : "text-muted-2",
+                    )}
+                  >
+                    <Clock className="size-2.5" />
+                    {deadline.label}
+                  </span>
+                )}
               </div>
             </div>
           </div>

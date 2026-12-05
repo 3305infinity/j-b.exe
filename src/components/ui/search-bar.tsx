@@ -6,8 +6,10 @@ import { CornerDownLeft, Search, X } from "lucide-react";
 import { useSearch } from "@/components/providers/search-provider";
 import { Button } from "@/components/ui/button";
 import { OrgMark } from "@/components/ui/opportunity-card";
+import { describeDeadline } from "@/lib/api";
+import { toTypeKey } from "@/lib/enums";
 import { TYPE_META } from "@/lib/taxonomy";
-import { cn, formatDeadline } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 const PLACEHOLDER_TERMS = [
   "frontend engineer",
@@ -64,7 +66,8 @@ export function SearchBar({
   className?: string;
   compact?: boolean;
 }) {
-  const { query, setQuery, results, goToResults } = useSearch();
+  const { query, setQuery, results, total, isLoading, error, goToResults } =
+    useSearch();
 
   const [focused, setFocused] = React.useState(false);
   const [activeIndex, setActiveIndex] = React.useState(-1);
@@ -204,16 +207,20 @@ export function SearchBar({
         >
           {suggestions.length === 0 ? (
             <p className="px-3.5 py-4 text-sm text-muted">
-              No sample opportunities match{" "}
-              <span className="font-medium text-foreground">“{query}”</span>.
-              Try <em className="not-italic text-brand-sky">React</em>,{" "}
-              <em className="not-italic text-brand-sky">hackathon</em> or{" "}
-              <em className="not-italic text-brand-sky">remote</em>.
+              {/* Loading, failed and empty are three different answers. A
+                  failed search must never read as "nothing found". */}
+              {isLoading
+                ? "Searching…"
+                : error
+                  ? "Search is unavailable right now."
+                  : `No opportunities match “${query}”.`}
             </p>
           ) : (
             <>
               {suggestions.map((o, i) => {
-                const Icon = TYPE_META[o.type].icon;
+                const meta = TYPE_META[toTypeKey(o.type)];
+                const Icon = meta?.icon;
+                const deadline = describeDeadline(o.deadline);
                 return (
                   <button
                     key={o.id}
@@ -233,12 +240,13 @@ export function SearchBar({
                         {o.title}
                       </span>
                       <span className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted">
-                        <Icon className="size-3" />
-                        {o.company} · {o.location}
+                        {Icon && <Icon className="size-3" />}
+                        {o.company}
+                        {o.location ? ` · ${o.location}` : ""}
                       </span>
                     </span>
                     <span className="shrink-0 text-xs text-muted-2">
-                      {formatDeadline(o.deadlineInDays)}
+                      {deadline?.label ?? ""}
                     </span>
                   </button>
                 );
@@ -250,8 +258,8 @@ export function SearchBar({
                 className="mt-1 flex w-full items-center justify-between gap-2 rounded-xl border-t border-line px-3.5 py-2.5 text-left text-xs text-muted transition-colors hover:text-foreground"
               >
                 <span>
-                  See all {results.length} matching sample{" "}
-                  {results.length === 1 ? "opportunity" : "opportunities"}
+                  See all {total} matching{" "}
+                  {total === 1 ? "opportunity" : "opportunities"}
                 </span>
                 <CornerDownLeft className="size-3.5" />
               </button>

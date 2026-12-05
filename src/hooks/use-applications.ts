@@ -1,81 +1,137 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
+import useSWR from "swr";
 
-import { createPersistentStore, useStore } from "@/hooks/create-store";
+import {
+  fetcher,
+  mutateJson,
+  type ApplicationsResponse,
+  type TrackedApplication,
+  type TrackerStage,
+} from "@/lib/api";
 import { STAGE_VALUES } from "@/lib/taxonomy";
-import type { Application, ApplicationStage } from "@/lib/types";
 
 /**
- * The application tracker's state.
+ * The application tracker, persisted in Postgres.
  *
- * Starts empty — there is no seeded sample board. Entries appear only when
- * the user saves or applies to a real listing. Persisted to localStorage.
+ * Nothing is added here implicitly. In particular, opening an employer's
+ * application page does NOT create a row: pressing "apply" is not the same
+ * as having applied, and a board that records intentions as facts is worse
+ * than no board at all.
  */
-const store = createPersistentStore<Application[]>(
-  "noddy-applications",
-  [],
-  (v) => Array.isArray(v),
-);
+const KEY = "/api/applications";
 
 export function useApplications() {
-  const applications = useStore(store);
-
-  /** Adds an opportunity to the board, or leaves the existing entry alone. */
-  const track = useCallback(
-    (opportunityId: string, stage: ApplicationStage = "interested") => {
-      store.set((prev) => {
-        if (prev.some((a) => a.opportunityId === opportunityId)) return prev;
-        return [
-          {
-            id: `app-${opportunityId}`,
-            opportunityId,
-            stage,
-            note: "",
-            updatedAt: new Date().toISOString(),
-          },
-          ...prev,
-        ];
-      });
-    },
-    [],
+  const { data, error, isLoading, mutate } = useSWR<ApplicationsResponse>(
+    KEY,
+    fetcher,
+    { revalidateOnFocus: false, dedupingInterval: 2_000 },
   );
 
-  const setStage = useCallback((id: string, stage: ApplicationStage) => {
-    store.set((prev) =>
-      prev.map((a) =>
-        a.id === id
-          ? { ...a, stage, updatedAt: new Date().toISOString() }
-          : a,
-      ),
+  // Stable identity, so the callbacks below are not rebuilt every render.
+  const applications = useMemo(() => data?.items ?? [], [data]);
+
+  /** Adds a job to the board at an explicit stage. */
+  const track = useCallback(
+    async (opportunityId: string, stage: TrackerStage = "interested") => {
+      const result = await mutateJson<{
+        id: string;
+        alreadyTracked: boolean;
+      }>(KEY, "POST", { opportunityId, stage });
+      await mutate();
+      return result;
+    },
+    [mutate],
+  );
+
+  const patch = useCallback(
+    async (id: string, changes: Partial<TrackedApplication>) => {
+      const optimistic: ApplicationsResponse = {
+        items: applications.map((a) =>
+          a.id === id ? { ...a, ...changes } : a,
+        ),
+        total: data?.total ?? applications.length,
+      };
+
+      await mutate(
+        async () => {
+          await mutateJson(`${KEY}/${id}`, "PATCH", changes);
+          return fetcher<ApplicationsResponse>(KEY);
+        },
+        { optimisticData: optimistic, rollbackOnError: true, revalidate: false },
+      );
+    },
+    [applications, data, mutate],
+  );
+
+  const setStage = useCallback(
+    (id: string, stage: TrackerStage) => patch(id, { stage }),
+    [patch],
+  );
+
+  /** Moves a card one column, clamped at the ends. */
+  const moveStage = useCallback(
+    (id: string, direction: 1 | -1) => {
+      const current = applications.find((a) => a.id === id);
+      if (!current) return Promise.resolve();
+
+      const index = STAGE_VALUES.indexOf(current.stage);
+      const next = index + direction;
+      if (next < 0 || next >= STAGE_VALUES.length) return Promise.resolve();
+
+      return patch(id, { stage: STAGE_VALUES[next] as TrackerStage });
+    },
+    [applications, patch],
+  );
+
+  const setNote = useCallback(
+    (id: string, note: string) => patch(id, { note }),
+    [patch],
+  );
+
+  const setLink = useCallback(
+    (id: string, link: string | null) => patch(id, { link }),
+    [patch],
+  );
+
+  const setAppliedAt = useCallback(
+    (id: string, appliedAt: string | null) => patch(id, { appliedAt }),
+    [patch],
+  );
+
+  const remove = useCallback(
+    async (id: string) => {
+      const optimistic: ApplicationsResponse = {
+        items: applications.filter((a) => a.id !== id),
+        total: Math.max(0, (data?.total ?? 1) - 1),
+      };
+
+      await mutate(
+        async () => {
+          await mutateJson(`${KEY}/${id}`, "DELETE");
+          return fetcher<ApplicationsResponse>(KEY);
+        },
+        { optimisticData: optimistic, rollbackOnError: true, revalidate: false },
+      );
+    },
+    [applications, data, mutate],
+  );
+
+  /** Empties the board. Destructive — callers must confirm first. */
+  const clearBoard = useCallback(async () => {
+    await mutate(
+      async () => {
+        await mutateJson(`${KEY}?all=true`, "DELETE");
+        return fetcher<ApplicationsResponse>(KEY);
+      },
+      {
+        optimisticData: { items: [], total: 0 },
+        rollbackOnError: true,
+        revalidate: false,
+      },
     );
-  }, []);
-
-  /** Moves a card one column left or right, clamped at the ends. */
-  const moveStage = useCallback((id: string, direction: 1 | -1) => {
-    store.set((prev) =>
-      prev.map((a) => {
-        if (a.id !== id) return a;
-        const next = STAGE_VALUES.indexOf(a.stage) + direction;
-        if (next < 0 || next >= STAGE_VALUES.length) return a;
-        return {
-          ...a,
-          stage: STAGE_VALUES[next],
-          updatedAt: new Date().toISOString(),
-        };
-      }),
-    );
-  }, []);
-
-  const setNote = useCallback((id: string, note: string) => {
-    store.set((prev) => prev.map((a) => (a.id === id ? { ...a, note } : a)));
-  }, []);
-
-  const remove = useCallback((id: string) => {
-    store.set((prev) => prev.filter((a) => a.id !== id));
-  }, []);
-
-  const clearBoard = useCallback(() => store.reset(), []);
+  }, [mutate]);
 
   const byOpportunity = useCallback(
     (opportunityId: string) =>
@@ -84,7 +140,7 @@ export function useApplications() {
   );
 
   const countByStage = useCallback(
-    (stage: ApplicationStage) =>
+    (stage: TrackerStage) =>
       applications.filter((a) => a.stage === stage).length,
     [applications],
   );
@@ -95,9 +151,14 @@ export function useApplications() {
     setStage,
     moveStage,
     setNote,
+    setLink,
+    setAppliedAt,
     remove,
     clearBoard,
     byOpportunity,
     countByStage,
+    isLoading,
+    error: error as Error | undefined,
+    refresh: () => mutate(),
   };
 }

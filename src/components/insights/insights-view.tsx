@@ -15,9 +15,8 @@ import {
 } from "@/components/ui/surface";
 import { useApplications } from "@/hooks/use-applications";
 import { useSaved } from "@/hooks/use-saved";
-import { getOpportunity } from "@/lib/repository";
+import { toTypeKey } from "@/lib/enums";
 import { STAGES, TYPE_META } from "@/lib/taxonomy";
-import type { OpportunityType } from "@/lib/types";
 import { cn, pluralize } from "@/lib/utils";
 
 /* -------------------------------------------------------------------------- */
@@ -91,10 +90,10 @@ function StageFunnel() {
 function CategoryBreakdown() {
   const { applications } = useApplications();
 
-  const counts = new Map<OpportunityType, number>();
+  // The job travels with each tracked application, so this needs no lookup.
+  const counts = new Map<string, number>();
   for (const a of applications) {
-    const o = getOpportunity(a.opportunityId);
-    if (o) counts.set(o.type, (counts.get(o.type) ?? 0) + 1);
+    counts.set(a.job.type, (counts.get(a.job.type) ?? 0) + 1);
   }
 
   const rows = [...counts.entries()].sort((a, b) => b[1] - a[1]);
@@ -111,14 +110,14 @@ function CategoryBreakdown() {
       ) : (
         <div className="mt-4 space-y-3">
           {rows.map(([type, n]) => {
-            const meta = TYPE_META[type];
-            const Icon = meta.icon;
+            const meta = TYPE_META[toTypeKey(type)];
+            const Icon = meta?.icon;
 
             return (
               <div key={type} className="flex items-center gap-3">
                 <span className="flex w-[108px] shrink-0 items-center gap-1.5 text-[12.5px] text-muted">
-                  <Icon className="size-3.5 shrink-0 text-muted-2" />
-                  <span className="truncate">{meta.label}</span>
+                  {Icon && <Icon className="size-3.5 shrink-0 text-muted-2" />}
+                  <span className="truncate">{meta?.label ?? type}</span>
                 </span>
 
                 <div className="h-5 min-w-0 flex-1 overflow-hidden rounded bg-foreground/[0.04]">
@@ -150,17 +149,19 @@ export function InsightsView() {
   const { applications, countByStage } = useApplications();
   const { count: savedCount } = useSaved();
 
-  const sent =
-    countByStage("applied") +
-    countByStage("assessment") +
-    countByStage("interview") +
-    countByStage("offer") +
-    countByStage("rejected");
+  const sent = applications.filter((a) => a.stage !== "interested").length;
 
   const advanced =
     countByStage("assessment") + countByStage("interview") + countByStage("offer");
 
-  const responseRate = sent > 0 ? Math.round((advanced / sent) * 100) : 0;
+  /**
+   * Null until something has actually been submitted.
+   *
+   * A rate with no denominator is not a rate, and rendering "0%" to someone
+   * who has not applied to anything reads as rejection rather than as an
+   * absence of data.
+   */
+  const responseRate = sent > 0 ? Math.round((advanced / sent) * 100) : null;
   const offers = countByStage("offer");
 
   return (
@@ -180,10 +181,14 @@ export function InsightsView() {
         />
         <StatTile
           label="Response rate"
-          value={`${responseRate}%`}
+          value={responseRate === null ? "—" : `${responseRate}%`}
           icon={Percent}
-          delta="reached assessment or beyond"
-          tone={responseRate >= 30 ? "positive" : "neutral"}
+          delta={
+            responseRate === null
+              ? "nothing submitted yet"
+              : `${advanced} of ${sent} reached assessment or beyond`
+          }
+          tone={responseRate !== null && responseRate >= 30 ? "positive" : "neutral"}
         />
         <StatTile
           label="Offers"

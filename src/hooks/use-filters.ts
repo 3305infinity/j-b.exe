@@ -4,22 +4,25 @@ import { useCallback, useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import {
-  DEFAULT_FILTERS,
   countActiveFilters,
   parseFilters,
-  parseSort,
   serializeFilters,
   type Filters,
-  type SortKey,
-} from "@/lib/filters";
+} from "@/lib/explore-filters";
+
+export {
+  EMPTY_FILTERS,
+  countActiveFilters,
+  parseFilters,
+  serializeFilters,
+  type Filters,
+} from "@/lib/explore-filters";
 
 /**
- * Filter state lives in the URL rather than React state, so any filtered view
- * can be linked, bookmarked, shared and restored on reload — and the landing
- * page can deep-link straight into a filtered Explore.
+ * Binds the filter state in `@/lib/explore-filters` to the address bar.
  *
  * Components using this must sit inside a <Suspense> boundary, because
- * `useSearchParams` opts the subtree into client-side rendering.
+ * `useSearchParams` opts the subtree into client rendering.
  */
 export function useFilters() {
   const router = useRouter();
@@ -32,25 +35,19 @@ export function useFilters() {
   );
 
   const filters = useMemo(() => parseFilters(params), [params]);
-  const sort = useMemo(() => parseSort(params), [params]);
   const activeCount = useMemo(() => countActiveFilters(filters), [filters]);
+  const queryString = useMemo(() => serializeFilters(filters), [filters]);
 
   const push = useCallback(
-    (next: Filters, nextSort: SortKey) => {
-      const qs = serializeFilters(next, nextSort);
+    (next: Filters) => {
+      const qs = serializeFilters(next);
       router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
     },
     [router, pathname],
   );
 
-  /** Merge a partial change into the current filters. */
   const setFilters = useCallback(
-    (patch: Partial<Filters>) => push({ ...filters, ...patch }, sort),
-    [filters, sort, push],
-  );
-
-  const setSort = useCallback(
-    (nextSort: SortKey) => push(filters, nextSort),
+    (patch: Partial<Filters>) => push({ ...filters, ...patch }),
     [filters, push],
   );
 
@@ -64,9 +61,9 @@ export function useFilters() {
       const next = current.includes(value)
         ? current.filter((v) => v !== value)
         : [...current, value];
-      push({ ...filters, [key]: next } as Filters, sort);
+      push({ ...filters, [key]: next } as Filters);
     },
-    [filters, sort, push],
+    [filters, push],
   );
 
   const reset = useCallback(() => {
@@ -75,13 +72,11 @@ export function useFilters() {
 
   return {
     filters,
-    sort,
     activeCount,
+    /** Ready to append to the API URL. */
+    queryString,
     setFilters,
-    setSort,
     toggleValue,
     reset,
-    isDefault: activeCount === 0 && sort === "relevance",
-    DEFAULT_FILTERS,
   };
 }

@@ -3,7 +3,13 @@
 import { X } from "lucide-react";
 
 import { useFilters } from "@/hooks/use-filters";
-import { STIPEND_MAX } from "@/lib/taxonomy";
+import type { Facets } from "@/lib/api";
+import {
+  toExperienceKey,
+  toModeKey,
+  toRoleCategoryKey,
+  toTypeKey,
+} from "@/lib/enums";
 import {
   EXPERIENCE_LABEL,
   MODE_LABEL,
@@ -12,13 +18,22 @@ import {
 } from "@/lib/taxonomy";
 import { formatInr } from "@/lib/utils";
 
+/**
+ * One removable chip per active filter.
+ *
+ * Labels are looked up from the taxonomy, falling back to the raw value if
+ * the catalog ever returns something the UI does not know about — showing an
+ * unfamiliar value is better than silently dropping a filter the user can
+ * then neither see nor clear.
+ */
+
 interface Chip {
   key: string;
   label: string;
   clear: () => void;
 }
 
-export function ActiveFilterChips() {
+export function ActiveFilterChips({ facets }: { facets?: Facets }) {
   const { filters, setFilters, toggleValue, activeCount, reset } = useFilters();
 
   if (activeCount === 0) return null;
@@ -32,12 +47,16 @@ export function ActiveFilterChips() {
       clear: () => setFilters({ q: "" }),
     });
 
-  if (filters.company.trim())
+  if (filters.company.trim()) {
+    const name =
+      facets?.companies.find((c) => c.slug === filters.company)?.name ??
+      filters.company;
     chips.push({
       key: "company",
-      label: filters.company,
+      label: name,
       clear: () => setFilters({ company: "" }),
     });
+  }
 
   if (filters.location.trim())
     chips.push({
@@ -46,29 +65,32 @@ export function ActiveFilterChips() {
       clear: () => setFilters({ location: "" }),
     });
 
-  filters.types.forEach((t) =>
+  filters.types.forEach((t) => {
+    const meta = TYPE_META[toTypeKey(t)];
     chips.push({
       key: `type-${t}`,
-      label: TYPE_META[t].label,
+      label: meta?.label ?? t,
       clear: () => toggleValue("types", t),
-    }),
-  );
+    });
+  });
 
-  filters.modes.forEach((m) =>
+  filters.modes.forEach((m) => {
+    const key = toModeKey(m);
     chips.push({
       key: `mode-${m}`,
-      label: MODE_LABEL[m],
+      label: key ? MODE_LABEL[key] : m,
       clear: () => toggleValue("modes", m),
-    }),
-  );
+    });
+  });
 
-  filters.roleCategories.forEach((c) =>
+  filters.roleCategories.forEach((c) => {
+    const key = toRoleCategoryKey(c);
     chips.push({
       key: `cat-${c}`,
-      label: ROLE_CATEGORY_LABEL[c],
+      label: key ? ROLE_CATEGORY_LABEL[key] : c,
       clear: () => toggleValue("roleCategories", c),
-    }),
-  );
+    });
+  });
 
   filters.skills.forEach((s) =>
     chips.push({
@@ -78,13 +100,14 @@ export function ActiveFilterChips() {
     }),
   );
 
-  filters.experience.forEach((e) =>
+  filters.experienceLevels.forEach((e) => {
+    const key = toExperienceKey(e);
     chips.push({
       key: `exp-${e}`,
-      label: EXPERIENCE_LABEL[e],
-      clear: () => toggleValue("experience", e),
-    }),
-  );
+      label: key ? EXPERIENCE_LABEL[key] : e,
+      clear: () => toggleValue("experienceLevels", e),
+    });
+  });
 
   filters.batches.forEach((b) =>
     chips.push({
@@ -118,25 +141,33 @@ export function ActiveFilterChips() {
     }),
   );
 
-  if (filters.minStipend > 0 || filters.maxStipend < STIPEND_MAX)
+  // Each bound is its own chip, because they are independently clearable.
+  if (filters.minStipend !== null)
     chips.push({
-      key: "stipend",
-      label: `${formatInr(filters.minStipend)}–${formatInr(filters.maxStipend)}`,
-      clear: () => setFilters({ minStipend: 0, maxStipend: STIPEND_MAX }),
+      key: "min-stipend",
+      label: `${formatInr(filters.minStipend)}+ /month`,
+      clear: () => setFilters({ minStipend: null }),
     });
 
-  if (filters.deadlineWithin !== null)
+  if (filters.maxStipend !== null)
+    chips.push({
+      key: "max-stipend",
+      label: `up to ${formatInr(filters.maxStipend)} /month`,
+      clear: () => setFilters({ maxStipend: null }),
+    });
+
+  if (filters.closingWithinDays !== null)
     chips.push({
       key: "closing",
-      label: `Closing in ${filters.deadlineWithin}d`,
-      clear: () => setFilters({ deadlineWithin: null }),
+      label: `Closing in ${filters.closingWithinDays}d`,
+      clear: () => setFilters({ closingWithinDays: null }),
     });
 
-  if (filters.postedWithin !== null)
+  if (filters.postedWithinDays !== null)
     chips.push({
       key: "posted",
-      label: `Posted within ${filters.postedWithin}d`,
-      clear: () => setFilters({ postedWithin: null }),
+      label: `Posted within ${filters.postedWithinDays}d`,
+      clear: () => setFilters({ postedWithinDays: null }),
     });
 
   if (filters.noExperienceOnly)
@@ -144,6 +175,13 @@ export function ActiveFilterChips() {
       key: "noexp",
       label: "No experience required",
       clear: () => setFilters({ noExperienceOnly: false }),
+    });
+
+  if (filters.paidOnly)
+    chips.push({
+      key: "paid",
+      label: "Disclosed pay only",
+      clear: () => setFilters({ paidOnly: false }),
     });
 
   return (
