@@ -117,6 +117,21 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const store = await createStore();
 
+  /**
+   * Make sure the source registry exists before anything references it.
+   *
+   * `SourceBoard` has a foreign key to `Source`, so against a fresh database
+   * every command here failed with an opaque constraint violation. It only
+   * ever worked because the verification suites happened to seed the same
+   * database first — which is not a dependency a CLI should have.
+   *
+   * Idempotent: it upserts catalog metadata and leaves operator choices
+   * like `enabled` and sync cadence alone.
+   */
+  if ("seedRegistry" in store && typeof store.seedRegistry === "function") {
+    await (store as { seedRegistry(): Promise<void> }).seedRegistry();
+  }
+
   if (args.list) {
     await listRegistry(store);
     return;

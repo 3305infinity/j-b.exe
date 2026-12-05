@@ -13,6 +13,7 @@ import {
   startExpiryWorker,
   startIngestionWorker,
 } from "../src/server/workers/ingestion-worker";
+import { startIntelligenceWorker } from "../src/server/workers/intelligence-worker";
 import { closeQueues, isQueueEnabled, scheduleAllSources } from "../src/server/queue";
 
 async function main() {
@@ -33,6 +34,10 @@ async function main() {
     startIngestionWorker(),
     startExpiryWorker(),
     startDiscoveryWorker(),
+    // Without this, anything the app enqueues for extraction — every
+    // newly ingested listing, every reprocess — sits in Redis forever and
+    // the catalog silently never gains intelligence.
+    startIntelligenceWorker(),
   ].filter((w) => w !== null);
 
   console.log(`\n${workers.length} worker(s) running. Ctrl+C to stop.`);
