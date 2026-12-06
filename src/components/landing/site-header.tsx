@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useSaved } from "@/hooks/use-saved";
 import { useTheme } from "@/hooks/use-theme";
 import { Button } from "@/components/ui/button";
+import { UserMenu } from "@/components/app/topbar";
 import { LogoTile } from "@/components/ui/logo";
 import { SITE } from "@/lib/site";
 import { cn } from "@/lib/utils";
@@ -105,9 +106,11 @@ export function SiteHeader() {
               flash "Sign in" at somebody who is already signed in. */}
           {!isLoading &&
             (isSignedIn ? (
-              <Button size="sm" className="hidden sm:inline-flex" asChild>
-                <Link href="/dashboard">Open app</Link>
-              </Button>
+              // The same account menu the app uses. A signed-in visitor
+              // landing here should see whose account they are in and be
+              // able to reach their profile, not press a button whose
+              // destination they have to guess.
+              <UserMenu />
             ) : (
               <>
                 <Button
@@ -153,9 +156,19 @@ export function SiteHeader() {
           <div className="mt-5 flex flex-col gap-2">
             <Button asChild className="w-full" onClick={() => setMenuOpen(false)}>
               <Link href={isSignedIn ? "/dashboard" : "/signup"}>
-                {isSignedIn ? "Open app" : "Create an account"}
+                {isSignedIn ? "Go to dashboard" : "Create an account"}
               </Link>
             </Button>
+            {isSignedIn && (
+              <Button
+                asChild
+                variant="secondary"
+                className="w-full"
+                onClick={() => setMenuOpen(false)}
+              >
+                <Link href="/profile">Your profile</Link>
+              </Button>
+            )}
             {!isSignedIn && (
               <Button
                 asChild

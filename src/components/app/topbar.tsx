@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   Bell,
   Flame,
+  LayoutDashboard,
   LogOut,
   Menu,
   Moon,
@@ -144,7 +145,17 @@ function NotificationsMenu() {
   );
 }
 
-function UserMenu() {
+/**
+ * The account menu.
+ *
+ * Exported because the landing header needs exactly this. It used to show a
+ * generic "Open app" button to a signed-in visitor, which named no
+ * destination and said nothing about who was signed in — a person arriving
+ * at the marketing page could not tell whose account they were in, or get
+ * to their profile without first guessing that "Open app" meant the
+ * dashboard. Reusing the real menu keeps the two headers from drifting.
+ */
+export function UserMenu() {
   const { profile, hasProfile } = useProfile();
   const { user } = useAuth();
   const signOut = useSignOut();
@@ -187,6 +198,12 @@ function UserMenu() {
 
         <DropdownMenuSeparator />
 
+        <DropdownMenuItem asChild>
+          <Link href="/dashboard">
+            <LayoutDashboard />
+            Dashboard
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link href="/profile">
             <User />
@@ -271,4 +288,4 @@ export function Topbar() {
   );
 }
 
-export { NotificationsMenu, UserMenu };
+export { NotificationsMenu };
