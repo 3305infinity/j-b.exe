@@ -493,7 +493,7 @@ export function describeCompensation(c: JobCompensation): {
   }
   if (c.kind === "undisclosed" || (!c.raw && c.min === null)) {
     return {
-      label: "Not disclosed",
+      label: "Not specified by employer",
       tone: "unknown",
       detail: "The employer did not state compensation. This is not the same as unpaid.",
     };

@@ -176,16 +176,21 @@ export function JobCard({ job }: { job: JobCardData }) {
             {job.intelligenceStatus === "NOT_EXTRACTED" && (
               <span
                 className="rounded-full border border-line bg-foreground/[0.03] px-2.5 py-0.5 text-[11.5px] text-muted-2"
-                title="Requirements have not been extracted for this listing yet."
+                title="Extraction has not run for this listing yet. The original posting is complete and the application link works."
               >
-                Details pending
+                Not yet analysed
               </span>
             )}
           </div>
 
           {/* Meta */}
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-muted">
-            <Meta icon={MapPin}>{job.location ?? "Location not stated"}</Meta>
+            <Meta
+              icon={MapPin}
+              className={job.location ? undefined : "text-muted-2"}
+            >
+              {job.location ?? "Location not specified by employer"}
+            </Meta>
 
             <Meta
               icon={Wallet}
@@ -206,11 +211,19 @@ export function JobCard({ job }: { job: JobCardData }) {
               </Meta>
             ) : (
               <Meta icon={Clock} className="text-muted-2">
-                No deadline stated
+                No deadline specified by employer
               </Meta>
             )}
 
-            {posted && <Meta icon={Radio}>{posted}</Meta>}
+            {/*
+              `postedAt` is the employer's own date, taken from the source
+              feed. It is never backfilled from createdAt or firstSeenAt —
+              when the source did not give one, that absence is shown rather
+              than dressed up as a posting date.
+            */}
+            <Meta icon={Radio} className={posted ? undefined : "text-muted-2"}>
+              {posted ?? "Posting date not provided"}
+            </Meta>
 
             {/* Only when it warrants attention — a tick on every card is noise. */}
             {job.freshness.state !== "fresh" && (

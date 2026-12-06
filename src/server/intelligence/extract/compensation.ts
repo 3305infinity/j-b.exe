@@ -294,6 +294,74 @@ export function extractCompensation(options: {
     }
   }
 
+  /* --- 3b. A stated figure with no period word. ------------------------- */
+  /**
+   * Plenty of employers state pay without ever writing "per year":
+   *
+   *   "The San Francisco, CA OTE range for this role is $170,000 - $240,000."
+   *
+   * Step 3 above requires a period word and so dropped every one of these,
+   * reporting a posting that clearly states its pay as `undisclosed`. On a
+   * real Greenhouse board that was 57 of 66 postings that named a salary.
+   *
+   * The amount and the currency here are genuinely evidenced — they are
+   * printed in the description. The *period* is not, so it stays null. We
+   * surface the employer's own wording and decline to normalise it, rather
+   * than inventing "per year" to make the figure sort nicely. A null period
+   * means `monthlyInr*` stays null, so these are correctly excluded from
+   * stipend filtering: an unnormalisable figure is not a match.
+   */
+  {
+    const currencyHit =
+      firstMatch(haystack, /[$₹€£]\s?[0-9][0-9,.]*/) ??
+      firstMatch(haystack, /\b(?:USD|INR|EUR|GBP|Rs\.?)\s?[0-9][0-9,.]*/i);
+
+    if (currencyHit) {
+      const window = snippetAround(
+        haystack,
+        currencyHit.index,
+        currencyHit.match[0].length,
+      );
+
+      // Reuse the yearly plausibility floor only as a sanity bound — it is
+      // the loosest of the five and keeps out version numbers and counts.
+      const amounts = parseAmounts(window).filter((a) => a >= 1_000);
+
+      if (amounts.length > 0) {
+        const currency = detectCurrency(window) ?? detectCurrency(haystack);
+        const min = Math.min(...amounts);
+        const max = Math.max(...amounts);
+
+        return {
+          compensation: {
+            kind: "paid",
+            rawText: window.trim(),
+            currency,
+            // Stated nowhere, so recorded nowhere.
+            period: null,
+            min,
+            max: max === min ? null : max,
+            monthlyInrMin: null,
+            monthlyInrMax: null,
+            conversionRate: null,
+            conversionRateDate: null,
+            isApproximate: false,
+          },
+          evidence: evidenceFor({
+            value: window.trim(),
+            text: haystack,
+            index: currencyHit.index,
+            matchLength: currencyHit.match[0].length,
+            // Lower than the with-period case: we know what, not how often.
+            confidence: 0.62,
+            method: "pattern",
+            note: "Amount stated without a pay period; the period is left unknown rather than assumed",
+          }),
+        };
+      }
+    }
+  }
+
   /* --- 4. Explicitly withheld. ------------------------------------------ */
   for (const pattern of UNDISCLOSED_PATTERNS) {
     const found = firstMatch(haystack, pattern);

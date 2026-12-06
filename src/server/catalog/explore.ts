@@ -19,6 +19,13 @@ export { buildWhere } from "@/server/catalog/where";
  * the "unknown is not a match" rule is written down and tested.
  */
 
+/**
+ * How many rows the default view scans to interleave companies.
+ *
+ * One cheap id+company read. Past this the tail reverts to plain recency.
+ */
+const DIVERSIFY_SCAN_LIMIT = 2000;
+
 export async function searchExplore(
   filters: ExploreFilters,
   client?: PrismaClient,
@@ -43,6 +50,23 @@ export async function searchExplore(
    */
   const rankSorted = Boolean(matches) && !filters.sort;
 
+  /**
+   * The default, unfiltered view interleaves companies.
+   *
+   * Ordering purely by `lastSeenAt` hands the entire first page to whichever
+   * board synced most recently. With one 626-job board in the catalog, page
+   * one was 50/50 that company — the same single-employer wall the catalog
+   * had when it was Vercel-only, just with a different name on it.
+   *
+   * So the unsorted, unfiltered view takes each company's newest listing
+   * first, then each company's second, and so on. Freshness still decides
+   * the order *within* a company; it just no longer decides the whole page.
+   *
+   * Only the default view does this. A user who picks "Recently posted" or
+   * searches has told us what they want, and shuffling it would be wrong.
+   */
+  const diversify = !filters.sort && !matches;
+
   const orderBy: Prisma.OpportunityOrderByWithRelationInput | undefined =
     rankSorted
       ? undefined
@@ -62,6 +86,58 @@ export async function searchExplore(
     const surviving = new Set(allIds.map((r) => r.id));
     const ordered = matches.ids.filter((id) => surviving.has(id));
     const pageIds = ordered.slice(offset, offset + limit);
+
+    const items: CatalogJob[] = [];
+    for (const id of pageIds) {
+      const job = await catalog.getById(id);
+      if (job) items.push(job);
+    }
+
+    return {
+      items,
+      total,
+      limit,
+      offset,
+      hasMore: offset + items.length < total,
+    };
+  }
+
+  if (diversify) {
+    /**
+     * Interleave by company.
+     *
+     * Reads id + company for the matching set and round-robins in memory.
+     * Bounded by DIVERSIFY_SCAN_LIMIT; past that the tail falls back to
+     * plain recency, which is the right trade — nobody paging that deep is
+     * being harmed by a single employer dominating.
+     */
+    const [candidates, total] = await Promise.all([
+      db.opportunity.findMany({
+        where,
+        orderBy: { lastSeenAt: "desc" },
+        take: DIVERSIFY_SCAN_LIMIT,
+        select: { id: true, companyId: true },
+      }),
+      db.opportunity.count({ where }),
+    ]);
+
+    const byCompany = new Map<string, string[]>();
+    for (const row of candidates) {
+      const list = byCompany.get(row.companyId);
+      if (list) list.push(row.id);
+      else byCompany.set(row.companyId, [row.id]);
+    }
+
+    // Round-robin: every company's newest, then every company's second.
+    const interleaved: string[] = [];
+    const queues = [...byCompany.values()];
+    for (let depth = 0; interleaved.length < candidates.length; depth++) {
+      for (const queue of queues) {
+        if (depth < queue.length) interleaved.push(queue[depth]);
+      }
+    }
+
+    const pageIds = interleaved.slice(offset, offset + limit);
 
     const items: CatalogJob[] = [];
     for (const id of pageIds) {

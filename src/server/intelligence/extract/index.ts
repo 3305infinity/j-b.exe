@@ -37,7 +37,7 @@ import {
  * different output for the same input. Rows below this version are
  * reprocessed; rows at this version with an unchanged description are not.
  */
-export const EXTRACTION_VERSION = 3;
+export const EXTRACTION_VERSION = 4;
 
 /** Below this, a listing goes to the review queue rather than straight to search. */
 export const REVIEW_CONFIDENCE_THRESHOLD = 0.45;

@@ -128,8 +128,15 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
   const isFullSourceSync = boards.length === enabledBoards.length;
 
   if (boards.length === 0) {
+    // Not a success. A source with nothing registered has fetched nothing,
+    // and reporting SUCCESS here marked it HEALTHY with a fresh
+    // lastSuccessfulSyncAt — which is how five unconfigured sources sat
+    // looking fine while the catalog was single-company.
     await logger.warn("No enabled boards registered for source", { sourceId });
-    return finish({ status: "SUCCESS" });
+    warnings.push(
+      "No enabled boards are registered for this source, so nothing was fetched. Register a board before expecting listings.",
+    );
+    return finish({ status: "SKIPPED" });
   }
 
   const http = createHttpClient({
@@ -307,7 +314,7 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
 
   const status: SyncStatus =
     totals.boardsAttempted === 0
-      ? "SUCCESS"
+      ? "SKIPPED"
       : totals.boardsSucceeded === 0
         ? "FAILED"
         : totals.boardsSucceeded < totals.boardsAttempted
@@ -335,6 +342,10 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
     });
 
     const failed = outcome.status === "FAILED";
+    // A run that fetched nothing must not advance lastSuccessfulSyncAt;
+    // otherwise an unconfigured source reads as freshly synced forever.
+    const succeeded =
+      outcome.status === "SUCCESS" || outcome.status === "PARTIAL";
     const previousFailures = sourceRecord?.consecutiveFailures ?? 0;
     const consecutiveFailures = failed ? previousFailures + 1 : 0;
 
@@ -343,7 +354,9 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
       health: deriveHealth(outcome.status, consecutiveFailures),
       ...(failed
         ? { lastFailureAt: finishedAt, lastError: outcome.error ?? "Sync failed" }
-        : { lastSuccessfulSyncAt: finishedAt, lastError: null }),
+        : succeeded
+          ? { lastSuccessfulSyncAt: finishedAt, lastError: null }
+          : {}),
     });
 
     return {
@@ -366,6 +379,8 @@ export function deriveHealth(
   if (consecutiveFailures >= HEALTH_DEGRADED_AFTER) return "DEGRADED";
   if (status === "PARTIAL") return "DEGRADED";
   if (status === "SUCCESS") return "HEALTHY";
+  // SKIPPED and RUNNING both mean "we do not know yet", which is honest.
+  // Treating SKIPPED as healthy is what hid the unconfigured sources.
   return "UNKNOWN";
 }
 

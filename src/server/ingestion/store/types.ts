@@ -19,7 +19,13 @@ export type JobLifecycle =
 
 export type SourceHealth = "HEALTHY" | "DEGRADED" | "FAILING" | "UNKNOWN";
 
-export type SyncStatus = "RUNNING" | "SUCCESS" | "PARTIAL" | "FAILED";
+export type SyncStatus =
+  | "RUNNING"
+  | "SUCCESS"
+  | "PARTIAL"
+  | "FAILED"
+  /** Nothing to do: the source has no enabled boards registered. */
+  | "SKIPPED";
 
 export interface StoredOpportunity {
   id: string;

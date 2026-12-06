@@ -15,9 +15,18 @@ import type {
  * GET https://api.smartrecruiters.com/v1/companies/{company}/postings/{id}
  *
  * The list endpoint returns summaries only; the detail endpoint carries the
- * job description. Fetching detail per posting is expensive, so it is capped
- * by `SMARTRECRUITERS_DETAIL_LIMIT` and failures there are non-fatal — a
- * listing without its description is still worth having.
+ * job description, so one extra call per posting is required to get it.
+ *
+ * That call used to be capped at 25 per run, which meant a 656-posting board
+ * landed with 26 descriptions and 630 listings carrying no requirements, no
+ * skills and no pay — indistinguishable in the UI from a job the employer
+ * described poorly. Greenhouse already fetches detail for every posting, and
+ * nothing about this API makes it more expensive, so the cap now sits high
+ * enough to be a runaway guard rather than a coverage ceiling. `maxItemsPerRun`
+ * is the real bound on a run; this is a second seatbelt.
+ *
+ * Failures on a detail call stay non-fatal — a listing without its
+ * description is still worth having, it is just worth far less.
  *
  * The endpoint is paginated via `offset`/`limit` with a 100-item maximum.
  */
@@ -68,7 +77,7 @@ interface SrDetail {
 
 const BASE = "https://api.smartrecruiters.com/v1/companies";
 const PAGE_SIZE = 100;
-const DETAIL_LIMIT = Number(process.env.SMARTRECRUITERS_DETAIL_LIMIT ?? 25);
+const DETAIL_LIMIT = Number(process.env.SMARTRECRUITERS_DETAIL_LIMIT ?? 1000);
 
 function postingUrl(company: string, posting: SrPosting): string {
   return (

@@ -100,6 +100,9 @@ enum SyncStatus {
   SUCCESS
   PARTIAL
   FAILED
+  /// Nothing to do — the source has no enabled boards registered.
+  /// Distinct from SUCCESS so an unconfigured source cannot look healthy.
+  SKIPPED
 }
 
 /// How an extracted value was obtained, loosely ordered by trustworthiness.
