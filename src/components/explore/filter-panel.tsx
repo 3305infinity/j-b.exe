@@ -209,7 +209,7 @@ export function FilterPanel({
   );
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between gap-2 pb-3">
         <h2 className="text-[14px] font-semibold text-foreground">
           Filters

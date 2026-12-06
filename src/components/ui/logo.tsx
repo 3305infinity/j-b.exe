@@ -67,16 +67,52 @@ export function Logo({
   );
 }
 
+/**
+ * The asterisk alone.
+ *
+ * At the ~32px a navigation tile gives you, three glyphs become mud — and
+ * the wordmark sitting immediately beside it already says "J*B Finder", so
+ * repeating the letters there is redundant as well as illegible. The
+ * asterisk is the distinctive part of the name and survives the size.
+ *
+ * The full `Logo` is still what the tab icon and any large placement use.
+ */
+export function LogoMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 48 48" aria-hidden="true" className={cn("shrink-0", className)}>
+      <g fill="currentColor">
+        <rect x="6" y="18" width="36" height="11" rx="2" />
+        <rect
+          x="18.5"
+          y="6"
+          width="11"
+          height="36"
+          rx="2"
+          transform="rotate(45 24 24)"
+        />
+        <rect
+          x="18.5"
+          y="6"
+          width="11"
+          height="36"
+          rx="2"
+          transform="rotate(-45 24 24)"
+        />
+      </g>
+    </svg>
+  );
+}
+
 /** The mark in its rounded tile, as it appears in navigation. */
 export function LogoTile({ className }: { className?: string }) {
   return (
     <span
       className={cn(
-        "grid place-items-center rounded-lg bg-gradient-to-br from-brand-sky to-brand-violet shadow-[0_8px_20px_-8px_var(--brand)]",
+        "grid shrink-0 place-items-center rounded-lg bg-gradient-to-br from-brand-sky to-brand-violet shadow-[0_8px_20px_-8px_var(--brand)]",
         className,
       )}
     >
-      <Logo className="size-[70%] text-white" title={null} />
+      <LogoMark className="size-[58%] text-white" />
     </span>
   );
 }

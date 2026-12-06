@@ -151,7 +151,17 @@ export function ExploreClient() {
       <div className="grid gap-6 lg:grid-cols-[272px_1fr]">
         {/* Desktop filters */}
         <aside className="hidden lg:block">
-          <div className="sticky top-[88px] max-h-[calc(100vh-112px)] rounded-2xl border border-line bg-surface/50 p-4">
+          {/*
+            A definite height, not a max-height.
+
+            FilterPanel is `h-full flex-col` with a `flex-1 overflow-y-auto`
+            body. Against a parent that only had `max-height`, `h-full`
+            resolves to auto, so the body had no height to scroll inside —
+            it simply grew past the box and the rest of the filters were
+            unreachable. Giving the wrapper a real height and making it a
+            flex column is what lets the inner scroll region exist.
+          */}
+          <div className="sticky top-[88px] flex h-[calc(100vh-112px)] flex-col rounded-2xl border border-line bg-surface/50 p-4">
             <FilterPanel facets={data?.facets} />
           </div>
         </aside>
@@ -258,12 +268,16 @@ export function ExploreClient() {
 
       {/* Mobile filter sheet */}
       <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
-        <SheetContent side="bottom" className="p-4 pt-10">
+        <SheetContent side="bottom" className="h-[85vh] p-4 pt-10">
           <DialogTitle className="sr-only">Filters</DialogTitle>
-          <FilterPanel
-            facets={data?.facets}
-            onDone={() => setSheetOpen(false)}
-          />
+          {/* min-h-0 so the panel can shrink and scroll inside the sheet
+              rather than pushing past its bottom edge. */}
+          <div className="flex min-h-0 flex-1 flex-col">
+            <FilterPanel
+              facets={data?.facets}
+              onDone={() => setSheetOpen(false)}
+            />
+          </div>
         </SheetContent>
       </Dialog>
     </div>
