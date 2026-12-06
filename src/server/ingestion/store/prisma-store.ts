@@ -493,7 +493,41 @@ export class PrismaIngestionStore implements IngestionStore {
 
   /* --------------------------------- runs -------------------------------- */
 
+  /**
+   * How long a run may sit in RUNNING before it is presumed dead.
+   *
+   * Generously above the slowest real run observed — a 650-posting board
+   * fetching a description per posting takes about twenty minutes.
+   */
+  private static readonly ABANDONED_RUN_MS = 60 * 60 * 1000;
+
   async startSyncRun(sourceId: string, now: string): Promise<SyncRunRecord> {
+    /**
+     * Close out runs that died without finishing.
+     *
+     * A process killed mid-sync — a crashed worker, a lost database
+     * connection, an operator stopping a container — leaves its row in
+     * RUNNING forever. Six such rows had accumulated here, and each one
+     * makes "when did this source last sync?" unanswerable: the newest row
+     * for the source is a run that never ended.
+     *
+     * They are marked FAILED rather than deleted. The run genuinely did
+     * fail, and the history is worth keeping.
+     */
+    const cutoff = new Date(
+      Date.parse(now) - PrismaIngestionStore.ABANDONED_RUN_MS,
+    );
+
+    await this.db.syncRun.updateMany({
+      where: { sourceId, status: "RUNNING", startedAt: { lt: cutoff } },
+      data: {
+        status: "FAILED",
+        finishedAt: new Date(now),
+        error:
+          "Run did not finish — the process stopped before reporting a result. Marked failed when a later run started.",
+      },
+    });
+
     const row = await this.db.syncRun.create({
       data: { sourceId, status: "RUNNING", startedAt: new Date(now) },
     });

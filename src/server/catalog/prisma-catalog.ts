@@ -220,22 +220,50 @@ export class PrismaCatalogRepository implements CatalogRepository {
    * an older extractor. Ordered oldest-seen first so a backlog drains in a
    * predictable order.
    */
+  /**
+   * Listings whose intelligence is missing, outdated, or built from a
+   * description that has since changed.
+   *
+   * The third condition is the one that used to be absent, and its absence
+   * was expensive. When the SmartRecruiters connector began fetching job
+   * descriptions it had previously skipped, 603 listings gained a full
+   * description — and not one of them was ever re-extracted. They already
+   * had an intelligence row at the current version, so the old query
+   * considered them done, and they kept serving the empty extraction built
+   * from no description at all.
+   *
+   * Raw SQL because this compares two columns against each other, which
+   * Prisma's `where` cannot express. The hash is recomputed in Postgres
+   * exactly as `hashDescription` computes it in TypeScript — sha256 of the
+   * description, hex, first 32 characters — so a mismatch means the text
+   * genuinely changed.
+   *
+   * This only *selects* candidates. The authoritative comparison still
+   * happens in the extraction pipeline, which records `skipped-unchanged`
+   * for anything that turns out not to have moved.
+   */
   async findNeedingExtraction(
     currentVersion: number,
     limit = 100,
   ): Promise<string[]> {
-    const rows = await this.db.opportunity.findMany({
-      where: {
-        lifecycle: { in: DEFAULT_LIFECYCLES as never[] },
-        OR: [
-          { intelligence: null },
-          { intelligence: { extractionVersion: { lt: currentVersion } } },
-        ],
-      },
-      select: { id: true },
-      orderBy: { createdAt: "asc" },
-      take: limit,
-    });
+    const rows = await this.db.$queryRaw<{ id: string }[]>`
+      SELECT o.id
+      FROM "Opportunity" o
+      LEFT JOIN "JobIntelligence" ji ON ji."opportunityId" = o.id
+      WHERE o.lifecycle::text = ANY(${DEFAULT_LIFECYCLES}::text[])
+        AND (
+          ji.id IS NULL
+          OR ji."extractionVersion" < ${currentVersion}
+          OR ji."descriptionHash" IS DISTINCT FROM substring(
+               encode(
+                 sha256(convert_to(coalesce(o."descriptionText", ''), 'UTF8')),
+                 'hex'
+               ) from 1 for 32
+             )
+        )
+      ORDER BY o."createdAt" ASC
+      LIMIT ${limit}
+    `;
     return rows.map((r) => r.id);
   }
 

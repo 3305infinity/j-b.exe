@@ -60,6 +60,20 @@ export interface SyncResult {
 const HEALTH_DEGRADED_AFTER = 1;
 const HEALTH_FAILING_AFTER = 3;
 
+/**
+ * Retries for a single listing write, and the base delay between them.
+ *
+ * Doubling from 500ms gives roughly 0.5s, 1s, 2s, 4s — about eight seconds
+ * of patience per row, which covers a pooler recycling a connection without
+ * holding a run open through a real outage.
+ */
+const PERSIST_RETRIES = 4;
+const PERSIST_BACKOFF_MS = 500;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function runSync(options: SyncOptions): Promise<SyncResult> {
   const {
     sourceId,
@@ -80,6 +94,8 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
   const run = await store.startSyncRun(sourceId, startedAt);
 
   const warnings: string[] = [];
+  /** External ids that could not be written even after retrying. */
+  const failedWrites: string[] = [];
   const logger = makeLogger(store, run.id, onLog);
 
   const totals = {
@@ -136,7 +152,7 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
     warnings.push(
       "No enabled boards are registered for this source, so nothing was fetched. Register a board before expecting listings.",
     );
-    return finish({ status: "SKIPPED" });
+    return finish({ status: "UNCONFIGURED" });
   }
 
   const http = createHttpClient({
@@ -235,18 +251,72 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
     const index = buildIndex(candidates);
 
     for (const job of allNormalized) {
-      const existingId = await store.findBySourceExternalId(
-        sourceId,
-        job.externalId,
-      );
-      const match = findDuplicate(job, index, existingId ?? undefined);
+      /**
+       * Persist one listing, surviving a dropped database connection.
+       *
+       * Fetching runs to completion before any of it is written, so a
+       * connection that dies here throws away every HTTP call the run
+       * made — twenty minutes of them, on a large board. That is exactly
+       * how the first SmartRecruiters backfill failed: `DatabaseNotReachable`
+       * on the write, after all 656 descriptions had been fetched.
+       *
+       * Each write is independently committed and idempotent on
+       * (sourceId, externalId), so retrying one is safe and a later run
+       * resumes naturally. Retrying here keeps a brief outage — a pooler
+       * recycling a connection, a failover — from discarding the work.
+       */
+      const persist = async () => {
+        const existingId = await store.findBySourceExternalId(
+          sourceId,
+          job.externalId,
+        );
+        const match = findDuplicate(job, index, existingId ?? undefined);
 
-      const result = await store.upsertJob({
-        job,
-        sourceId,
-        mergeInto: match?.opportunityId,
-        now: now(),
-      });
+        const result = await store.upsertJob({
+          job,
+          sourceId,
+          mergeInto: match?.opportunityId,
+          now: now(),
+        });
+
+        return { match, result };
+      };
+
+      let attempt = 0;
+      let persisted: Awaited<ReturnType<typeof persist>> | null = null;
+
+      for (;;) {
+        try {
+          persisted = await persist();
+          break;
+        } catch (error) {
+          attempt++;
+          if (attempt > PERSIST_RETRIES) {
+            // Counted, named and carried into the run record rather than
+            // aborting the whole run over one row.
+            totals.itemsRejected++;
+            failedWrites.push(job.externalId);
+            await logger.warn("Gave up persisting a listing", {
+              externalId: job.externalId,
+              title: job.title,
+              error: describeError(error),
+            });
+            break;
+          }
+
+          const delayMs = PERSIST_BACKOFF_MS * 2 ** (attempt - 1);
+          await logger.warn("Write failed, retrying", {
+            externalId: job.externalId,
+            attempt,
+            delayMs,
+            error: describeError(error),
+          });
+          await sleep(delayMs);
+        }
+      }
+
+      if (!persisted) continue;
+      const { match, result } = persisted;
 
       switch (result.outcome) {
         case "created":
@@ -312,14 +382,35 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
     );
   }
 
+  /**
+   * Five distinct outcomes, because they call for five different responses.
+   *
+   *   UNCONFIGURED  nothing registered    -> register a board
+   *   FAILED        no board usable       -> the source or our connector broke
+   *   PARTIAL       some boards failed    -> look at which, and why
+   *   EMPTY         fetched, zero items   -> the slug probably changed
+   *   SUCCESS       fetched listings      -> nothing to do
+   *
+   * EMPTY in particular used to read as SUCCESS, which is how a board whose
+   * company slug had been renamed would keep reporting healthy forever while
+   * silently contributing nothing.
+   */
+  if (failedWrites.length > 0) {
+    warnings.push(
+      `${failedWrites.length} listing(s) could not be written after ${PERSIST_RETRIES} retries and are counted as rejected. They are safe to retry: writes are idempotent on (source, external id), so the next run will pick them up. Ids: ${failedWrites.slice(0, 20).join(", ")}${failedWrites.length > 20 ? ", …" : ""}`,
+    );
+  }
+
   const status: SyncStatus =
     totals.boardsAttempted === 0
-      ? "SKIPPED"
+      ? "UNCONFIGURED"
       : totals.boardsSucceeded === 0
         ? "FAILED"
         : totals.boardsSucceeded < totals.boardsAttempted
           ? "PARTIAL"
-          : "SUCCESS";
+          : totals.itemsFetched === 0
+            ? "EMPTY"
+            : "SUCCESS";
 
   return finish({ status });
 
@@ -344,8 +435,12 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
     const failed = outcome.status === "FAILED";
     // A run that fetched nothing must not advance lastSuccessfulSyncAt;
     // otherwise an unconfigured source reads as freshly synced forever.
+    // EMPTY counts as a successful fetch — the request worked, it just
+    // returned nothing — so it does advance lastSuccessfulSyncAt.
     const succeeded =
-      outcome.status === "SUCCESS" || outcome.status === "PARTIAL";
+      outcome.status === "SUCCESS" ||
+      outcome.status === "PARTIAL" ||
+      outcome.status === "EMPTY";
     const previousFailures = sourceRecord?.consecutiveFailures ?? 0;
     const consecutiveFailures = failed ? previousFailures + 1 : 0;
 
@@ -378,9 +473,11 @@ export function deriveHealth(
   if (consecutiveFailures >= HEALTH_FAILING_AFTER) return "FAILING";
   if (consecutiveFailures >= HEALTH_DEGRADED_AFTER) return "DEGRADED";
   if (status === "PARTIAL") return "DEGRADED";
+  // A board that returns nothing is not failing, but it is not fine either.
+  if (status === "EMPTY") return "DEGRADED";
   if (status === "SUCCESS") return "HEALTHY";
-  // SKIPPED and RUNNING both mean "we do not know yet", which is honest.
-  // Treating SKIPPED as healthy is what hid the unconfigured sources.
+  // UNCONFIGURED and RUNNING both mean "we do not know yet", which is
+  // honest. Treating UNCONFIGURED as healthy is what hid five dead sources.
   return "UNKNOWN";
 }
 

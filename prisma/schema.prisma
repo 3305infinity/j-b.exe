@@ -100,9 +100,13 @@ enum SyncStatus {
   SUCCESS
   PARTIAL
   FAILED
-  /// Nothing to do — the source has no enabled boards registered.
-  /// Distinct from SUCCESS so an unconfigured source cannot look healthy.
-  SKIPPED
+  /// No boards registered, so nothing was attempted. Distinct from SUCCESS
+  /// so an unconfigured source cannot look healthy.
+  UNCONFIGURED
+  /// Every board fetched cleanly and returned no listings at all. Worth
+  /// surfacing: a board usually goes empty because its slug changed, not
+  /// because the company stopped hiring.
+  EMPTY
 }
 
 /// How an extracted value was obtained, loosely ordered by trustworthiness.

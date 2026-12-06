@@ -24,8 +24,10 @@ export type SyncStatus =
   | "SUCCESS"
   | "PARTIAL"
   | "FAILED"
-  /** Nothing to do: the source has no enabled boards registered. */
-  | "SKIPPED";
+  /** No boards registered, so nothing was attempted. */
+  | "UNCONFIGURED"
+  /** Every board fetched cleanly but returned no listings. */
+  | "EMPTY";
 
 export interface StoredOpportunity {
   id: string;
