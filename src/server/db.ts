@@ -28,7 +28,25 @@ export function getPrisma(): PrismaClient {
     );
   }
 
-  const adapter = new PrismaPg({ connectionString });
+  /**
+   * Bound the pool.
+   *
+   * Supabase's session pooler allows 15 clients for the whole project, and
+   * several processes share it here — the app, the ingestion worker, the
+   * extraction worker, and any CLI run. An unbounded pool in any one of
+   * them starves the rest: building Discover's shelves opened enough
+   * connections at once to fail with EMAXCONNSESSION while the worker held
+   * the remainder.
+   *
+   * Five per process leaves room for three processes inside the cap. Raise
+   * DATABASE_POOL_MAX on a deployment with a larger budget.
+   */
+  const max = Number(process.env.DATABASE_POOL_MAX ?? 5);
+
+  const adapter = new PrismaPg({
+    connectionString,
+    max: Number.isInteger(max) && max > 0 ? max : 5,
+  });
   const client = new PrismaClient({
     adapter,
     log:

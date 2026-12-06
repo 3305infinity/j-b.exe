@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import {
   Bookmark,
+  Briefcase,
   Clock,
   GraduationCap,
   KanbanSquare,
@@ -24,9 +25,11 @@ import {
   describeCompensation,
   describeDeadline,
   describeEligibility,
+  describeWhoCanApply,
   describePosted,
   type JobCard as JobCardData,
 } from "@/lib/api";
+import { categoryForType } from "@/lib/categories";
 import { toModeKey, toTypeKey } from "@/lib/enums";
 import { MODE_LABEL, TYPE_META } from "@/lib/taxonomy";
 import { cn } from "@/lib/utils";
@@ -65,6 +68,8 @@ export function JobCard({ job }: { job: JobCardData }) {
   const deadline = describeDeadline(job.deadline);
   const posted = describePosted(job.postedAt);
   const eligibility = describeEligibility(job.eligibility);
+  const whoCanApply = describeWhoCanApply(job.eligibility, job.experienceLevel);
+  const category = categoryForType(job.type);
   const mode = toModeKey(job.mode);
 
   async function onSave() {
@@ -161,6 +166,14 @@ export function JobCard({ job }: { job: JobCardData }) {
               </span>
             )}
 
+            {/* Which of the five categories this belongs to. Omitted when the
+                category name would just repeat the type above it. */}
+            {category && category.types.length > 1 && (
+              <span className="rounded-full border border-line bg-foreground/[0.04] px-2.5 py-0.5 text-[11.5px] text-muted-2">
+                {category.label}
+              </span>
+            )}
+
             {mode && (
               <span className="rounded-full border border-line bg-foreground/[0.04] px-2.5 py-0.5 text-[11.5px] text-muted">
                 {MODE_LABEL[mode]}
@@ -251,11 +264,34 @@ export function JobCard({ job }: { job: JobCardData }) {
             </div>
           )}
 
+          {/*
+            Who can apply, always shown — including when the employer said
+            nothing. An internship that names no batch is not open to every
+            batch; it is one whose employer did not say, and rendering
+            nothing there invites the reader to assume otherwise.
+          */}
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <span
+              className={cn(
+                "flex items-center gap-1.5 text-[12px]",
+                whoCanApply.batchKnown ? "text-muted" : "text-muted-2",
+              )}
+            >
+              <GraduationCap className="size-3.5 shrink-0" />
+              {whoCanApply.batch}
+            </span>
+
+            <span className="flex items-center gap-1.5 text-[12px] text-muted">
+              <Briefcase className="size-3.5 shrink-0 text-muted-2" />
+              {whoCanApply.experience}
+            </span>
+          </div>
+
+          {/* The rest of what the employer stated: CGPA, backlogs, branch. */}
           {eligibility && (
-            <div className="mt-3 flex items-start gap-1.5 text-[12px] text-muted-2">
-              <GraduationCap className="mt-px size-3.5 shrink-0" />
-              <span>{eligibility}</span>
-            </div>
+            <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted-2">
+              {eligibility}
+            </p>
           )}
 
           {/* Actions */}

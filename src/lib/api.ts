@@ -527,6 +527,49 @@ export function describeEligibility(e: JobEligibility | null): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
+/**
+ * Who can apply, for a card.
+ *
+ * Deliberately separate from `describeEligibility`, which concatenates
+ * everything the employer stated. This answers the two questions a student
+ * asks first — *is my batch eligible* and *do I need experience* — and
+ * answers them with "Not specified by employer" rather than silence when
+ * the posting says nothing.
+ *
+ * The silence case matters most. An internship that names no batch is not
+ * an internship open to every batch; it is an internship whose employer did
+ * not say. Rendering nothing there invites the reader to assume the former.
+ */
+export function describeWhoCanApply(
+  eligibility: JobEligibility | null,
+  experienceLevel: string,
+): { batch: string; batchKnown: boolean; experience: string } {
+  const batches = eligibility?.gradBatches;
+
+  const batch = batches?.length
+    ? `${batches.join(", ")} batch`
+    : "Batch not specified by employer";
+
+  // `minExperienceYears` is the employer's own number. The coarse
+  // experienceLevel is a fallback, and UNKNOWN stays unknown.
+  const years = eligibility?.minExperienceYears;
+
+  const experience =
+    years !== null && years !== undefined
+      ? years === 0
+        ? "No experience required"
+        : `${years}+ year${years === 1 ? "" : "s"} experience`
+      : experienceLevel === "NONE"
+        ? "No experience required"
+        : experienceLevel === "ENTRY"
+          ? "Entry level"
+          : experienceLevel === "MID"
+            ? "Mid level"
+            : "Experience not specified";
+
+  return { batch, batchKnown: Boolean(batches?.length), experience };
+}
+
 /** "3 days left" from an ISO deadline, or null when none was stated. */
 export function describeDeadline(
   iso: string | null,

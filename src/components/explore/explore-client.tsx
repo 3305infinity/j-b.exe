@@ -12,6 +12,7 @@ import {
 
 import { ActiveFilterChips } from "@/components/explore/active-filter-chips";
 import { FilterPanel } from "@/components/explore/filter-panel";
+import { CategoryNav } from "@/components/explore/category-nav";
 import { JobCard } from "@/components/explore/job-card";
 import { ExploreSections } from "@/components/explore/sections";
 import { Button } from "@/components/ui/button";
@@ -28,8 +29,6 @@ import {
 } from "@/hooks/use-debounced-field";
 import { useFilters, type Filters } from "@/hooks/use-filters";
 import { fetcher, type JobsResponse } from "@/lib/api";
-import { toDbEnum } from "@/lib/enums";
-import { TYPES } from "@/lib/taxonomy";
 import { cn, pluralize } from "@/lib/utils";
 
 /**
@@ -66,7 +65,7 @@ function SearchField() {
 }
 
 export function ExploreClient() {
-  const { filters, queryString, activeCount, toggleValue, reset, setFilters } =
+  const { filters, queryString, activeCount, reset, setFilters } =
     useFilters();
 
   const [limit, setLimit] = React.useState(PAGE_SIZE);
@@ -139,39 +138,8 @@ export function ExploreClient() {
         </div>
       </div>
 
-      {/* Quick type chips. Counts come from the server's facets — never a
-          decorative number made up to fill the space. */}
-      <div className="scrollbar-none -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-        {TYPES.map((t) => {
-          const value = toDbEnum(t.type);
-          const active = filters.types.includes(value);
-          const Icon = t.icon;
-          const count = data?.facets?.types.find(
-            (f) => f.value === value,
-          )?.count;
-
-          return (
-            <button
-              key={t.type}
-              type="button"
-              onClick={() => toggleValue("types", value)}
-              aria-pressed={active}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors",
-                active
-                  ? "border-brand/50 bg-brand/20 text-foreground"
-                  : "border-line bg-surface text-muted hover:border-brand/40 hover:text-foreground",
-              )}
-            >
-              <Icon className={cn("size-3.5", active ? "" : t.accent)} />
-              {t.label}
-              {count !== undefined && count > 0 && (
-                <span className="text-[11px] text-muted-2">{count}</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      {/* Five categories, then the subtypes of whichever is open. */}
+      <CategoryNav facets={data?.facets} />
 
       {/*
         Shelves only on the unfiltered view. Once someone has typed a query

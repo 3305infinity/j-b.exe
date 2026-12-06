@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { LogoTile } from "@/components/ui/logo";
 import { SITE } from "@/lib/site";
 
 /**
@@ -29,9 +30,7 @@ export default function AuthLayout({
           href="/"
           className="mx-auto mb-7 flex w-fit items-center gap-2 font-semibold tracking-tight text-foreground"
         >
-          <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-brand-sky to-brand-violet text-[13px] font-bold text-white">
-            J
-          </span>
+          <LogoTile className="size-8" />
           <span className="text-[17px]">{SITE.name}</span>
         </Link>
 

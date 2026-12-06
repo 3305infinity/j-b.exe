@@ -45,6 +45,20 @@ interface Section {
   reasons?: Record<string, string[]>;
 }
 
+/**
+ * Resolves shelf builders one at a time.
+ *
+ * `Promise.all` over eleven shelves opened eleven concurrent query sets
+ * against a pooler that allows fifteen connections for the entire project,
+ * and the endpoint failed outright. Shelves are not latency-critical and
+ * the work is identical either way, so they are resolved in sequence.
+ */
+async function inSequence<T>(tasks: (() => Promise<T>)[]): Promise<T[]> {
+  const out: T[] = [];
+  for (const task of tasks) out.push(await task());
+  return out;
+}
+
 /** Runs one Explore query and shapes it into a shelf. */
 async function shelf(
   id: string,
@@ -143,36 +157,78 @@ export async function GET() {
 
   /* --- The rest, built from the same filters Explore uses --------------- */
 
-  const built = await Promise.all([
-    shelf(
+  const built = await inSequence([
+    () => shelf(
       "recent",
       "Recently added",
       "Posted within the last week, newest first.",
       "posted=7&sort=recent",
     ),
-    shelf(
+    () => shelf(
       "closing",
       "Closing soon",
       "Has a deadline the employer actually stated, within two weeks.",
       "closing=14&sort=deadline",
     ),
-    shelf(
+    () => shelf(
       "remote",
       "Remote opportunities",
       "The employer stated this role is remote.",
       "mode=REMOTE&sort=recent",
     ),
-    shelf(
+    () => shelf(
       "no-experience",
       "No experience required",
       "The posting explicitly says no prior experience is needed.",
       "noexp=1&sort=recent",
     ),
-    shelf(
+    () => shelf(
       "updated",
       "Recently updated",
       "Confirmed at the source in the last three days.",
       "sort=recent",
+    ),
+
+    /*
+     * One shelf per presentation category, so Discover is genuinely the
+     * single destination rather than a jobs page with other things buried
+     * behind a filter. Each expands to the same comma-separated type list
+     * the filter layer already uses, so "See all" lands on a real,
+     * shareable Explore URL.
+     *
+     * Empty ones are dropped by `shelf`, which matters here: a
+     * "Scholarships & Fellowships" heading above nothing would imply the
+     * catalog covers them when no connector currently supplies any.
+     */
+    () => shelf(
+      "fresher",
+      "Fresher and entry-level",
+      "The posting states that no prior experience is required.",
+      "noexp=1&sort=recent",
+    ),
+    () => shelf(
+      "hackathons",
+      "Hackathons & buildathons",
+      "Hackathons, buildathons and coding competitions currently listed.",
+      "type=HACKATHON,BUILDATHON,COMPETITION&sort=recent",
+    ),
+    () => shelf(
+      "funding",
+      "Scholarships & fellowships",
+      "Tuition grants and funded cohorts currently listed.",
+      "type=SCHOLARSHIP,FELLOWSHIP&sort=recent",
+    ),
+    () => shelf(
+      "research",
+      "Research opportunities",
+      "Lab assistantships and research programmes currently listed.",
+      "type=RESEARCH&sort=recent",
+    ),
+    () => shelf(
+      "programs",
+      "Other programmes",
+      "Bootcamps, training and career development programmes.",
+      "type=PROGRAM&sort=recent",
     ),
   ]);
 

@@ -7,6 +7,7 @@ import { motion } from "framer-motion";
 import { Info, LogOut } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { LogoTile } from "@/components/ui/logo";
 import { useApplications } from "@/hooks/use-applications";
 import { useAuth, useSignOut } from "@/hooks/use-auth";
 import { useSaved } from "@/hooks/use-saved";
@@ -104,9 +105,7 @@ function SidebarNavMarkup({
           onClick={onNavigate}
           className="flex items-center gap-2.5 px-3 py-5 font-semibold tracking-tight text-foreground"
         >
-          <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-brand-sky to-brand-violet shadow-[0_8px_20px_-8px_var(--brand)]">
-            <span className="text-[14px] font-bold text-white">J</span>
-          </span>
+          <LogoTile className="size-8" />
           <span className="text-[17px]">{SITE.name}</span>
         </Link>
 

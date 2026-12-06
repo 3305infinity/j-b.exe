@@ -2,12 +2,13 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Bookmark, Compass, Menu, Moon, Sun, X } from "lucide-react";
+import { Bookmark, Menu, Moon, Sun, X } from "lucide-react";
 
 import { useAuth } from "@/hooks/use-auth";
 import { useSaved } from "@/hooks/use-saved";
 import { useTheme } from "@/hooks/use-theme";
 import { Button } from "@/components/ui/button";
+import { LogoTile } from "@/components/ui/logo";
 import { SITE } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
@@ -55,9 +56,7 @@ export function SiteHeader() {
           href="#top"
           className="flex shrink-0 items-center gap-2.5 font-semibold tracking-tight text-foreground"
         >
-          <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-brand-sky to-brand-violet shadow-[0_8px_20px_-8px_var(--brand)]">
-            <Compass className="size-[18px] text-white" />
-          </span>
+          <LogoTile className="size-8" />
           <span className="text-[17px]">{SITE.name}</span>
         </a>
 

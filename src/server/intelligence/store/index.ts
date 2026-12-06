@@ -22,7 +22,25 @@ export async function createIntelligenceStore(): Promise<IntelligenceStore> {
     const { PrismaIntelligenceStore } = await import(
       "@/server/intelligence/store/prisma-store"
     );
-    cached = new PrismaIntelligenceStore();
+    const store = new PrismaIntelligenceStore();
+
+    /**
+     * Seed the skill taxonomy before the store is ever used.
+     *
+     * Persisting an extracted skill requires a matching row in `Skill` —
+     * the save filters out anything unknown rather than failing. With the
+     * table never seeded that filter removed *everything*: 2257 listings
+     * had their skills extracted correctly and then silently discarded, so
+     * every card showed no skills and the skill filter matched nothing.
+     *
+     * `seedSkills` was only ever called by the verification suites, which
+     * is why it worked in tests and nowhere else — the same trap the source
+     * registry fell into. Doing it here means any process that extracts
+     * cannot forget. It is an idempotent upsert, and runs once per process.
+     */
+    await store.seedSkills();
+
+    cached = store;
     return cached;
   }
 
