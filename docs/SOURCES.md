@@ -1,11 +1,11 @@
 # Source coverage matrix
 
 What is actually integrated, what is merely registered, and what cannot be
-integrated without a partnership. Written against the code, not against
-intentions.
+integrated without a partnership. Written against the code and against live
+probes, not against intentions.
 
-**A source appearing in the registry does not mean it is integrated.** Of 25
-registered sources, 6 have working connectors. The rest are recorded so the
+**A source appearing in the registry does not mean it is integrated.** Of 27
+registered sources, 8 have working connectors. The rest are recorded so the
 admin dashboard can state plainly why they do not work, rather than leaving
 them as silent gaps.
 
@@ -13,110 +13,156 @@ them as silent gaps.
 
 | Class | Meaning |
 |---|---|
-| **Direct public ATS/API** | Documented, unauthenticated API intended for syndication. Implemented and fetching. |
+| **Direct public API** | Documented or openly served, unauthenticated, intended for public consumption. Implemented and fetching. |
 | **Official API/feed** | Requires a key the operator supplies. Implemented, gated on configuration. |
-| **Permitted public-page** | Allowed by robots/terms. *None implemented.* |
-| **Discovery-only** | Finds employer career pages; never creates a listing by itself. |
+| **Feasible** | A permitted route exists and is understood; not yet built. |
+| **Partnership-required** | Data exists but needs a licence or agreement. |
+| **Discovery-only** | Finds employer pages; never creates a listing by itself. |
 | **Restricted** | Login, bot protection, or terms that forbid automated collection. |
 | **Unavailable** | API discontinued, or no compliant route exists. |
 
-## The matrix
+---
 
-### Direct public ATS/API — implemented
+## A. Integrated and verified end to end
 
-| Source | Class | Verified end to end | Boards live |
-|---|---|---|---|
-| Greenhouse | Direct public ATS | **Yes** — real fetch → DB → extraction → API → UI | vercel, gitlab, figma, discord |
-| Lever | Direct public ATS | Connector verified by offline suite; board fetch confirmed live | cred |
-| Ashby | Direct public ATS | Connector verified by offline suite; board fetch confirmed live | supabase, linear, posthog |
-| SmartRecruiters | Direct public ATS | Connector verified by offline suite; board fetch confirmed live | BoschGroup |
-| Workable | Direct public ATS | Connector verified by offline suite only | none registered |
-| Recruitee | Direct public ATS | Connector verified by offline suite only | none registered |
+| Source | Categories | Region | Access | Deadline? | Original URL | Boards live |
+|---|---|---|---|---|---|---|
+| **Greenhouse** | Jobs, internships | Global | Public JSON API | rarely | yes | vercel, gitlab, figma, discord |
+| **SmartRecruiters** | Jobs, internships | Global | Public JSON API | rarely | yes | BoschGroup |
+| **Ashby** | Jobs, internships | Global | Public JSON API | rarely | yes | supabase, linear, posthog |
+| **Lever** | Jobs, internships | Global | Public JSON API | rarely | yes | cred |
+| **Devpost** | Hackathons, competitions | Global | Public JSON API | **often** | yes | open |
+| **Devfolio** | Hackathons | **India-first** | Public JSON API | **yes** | yes | application_open |
 
-Workable and Recruitee have working connectors but **no board has been
-registered or fetched**, so neither has completed an end-to-end run. They are
-not claimed as verified.
+**Devpost and Devfolio are new in this phase** and are the first non-job
+connectors. Hackathons, buildathons and competitions were all at exactly
+zero before them: the six ATS connectors are job boards and structurally
+cannot carry anything else.
 
-### Official API — implemented, gated on a key
+They also fixed a side effect nobody asked about. "Closing soon" had never
+once produced a shelf, because ATS postings almost never state a deadline.
+Hackathons always do, so the shelf works now for the first time.
 
-| Source | Class | Status |
+Devfolio is the India-first one and is why both are integrated rather than
+whichever was easier: Devpost's catalogue is overwhelmingly US and European,
+while Devfolio carries the Indian student hackathon circuit.
+
+### Implemented but never fetched
+
+| Source | Why not verified |
+|---|---|
+| Workable | Connector verified offline; no board registered, so no end-to-end run |
+| Recruitee | Same |
+
+Neither is claimed as working.
+
+### Official API, gated on a key
+
+| Source | Categories | Status |
 |---|---|---|
-| SerpApi | Official API (discovery-only) | Implemented. Needs `SERPAPI_KEY`. Used only to find career pages; never produces a listing directly. |
-| Reddit | Official API (community posts) | Implemented. Needs credentials. Community posts are leads, not listings. |
+| SerpApi | Discovery only | Implemented. Needs `SERPAPI_KEY`. Finds career pages; never produces a listing directly. |
+| Reddit | Community posts | Implemented. Needs credentials. Posts are leads, not listings. |
 
-### Discovery-only
+---
 
-Discovery sources find an employer's career page and detect its ATS. The
-listing is then fetched from that ATS. **A search snippet never becomes a
-job**: `scripts/ingest.ts --discover <url>` probes the detected board and
-only registers it if the board responds with real postings.
+## B. Feasible, not yet built
 
-### Restricted — not implemented, and will not be bypassed
+Ordered by value per unit of effort.
+
+| Source | Categories | Region | Access method | Deadline? | Effort | Note |
+|---|---|---|---|---|---|---|
+| **More ATS boards** | Jobs, internships | **India** | Existing connectors | rarely | **trivial** | Highest value available. Indian startups do use Lever, Greenhouse and Ashby. `--discover <careers-url>` probes and registers one at a time. This is how `cred` was added. No new code at all. |
+| Devpost `upcoming` | Hackathons | Global | Already built | often | trivial | Register a second board; the connector takes a status filter |
+| Devfolio `upcoming` | Hackathons | India | Already built | yes | trivial | Same |
+| University research pages | Research | India | Per-institution HTML, permitted | varies | high | No common format. Each institute is its own small connector. Low reuse, but real listings. |
+| Government scholarship portals | Scholarships | India | `scholarships.gov.in` and state portals | yes | high | Public data, no API. Would need permitted page extraction per portal. |
+
+---
+
+## C. Partnership-required
+
+Data exists and is valuable; access needs an agreement. Listed in the order
+worth pursuing.
+
+| Source | Categories | Region | Why |
+|---|---|---|---|
+| **Internshala** | Internships, fresher jobs | India | The single highest-value unlock for a student product in India. Cloudflare bot protection; terms prohibit automated collection. |
+| **Naukri / Hirist** | Jobs | India | Commercial licence via Info Edge. Site bot-protected. |
+| **Foundit** (ex-Monster India) | Jobs | India | Enterprise data products only. |
+| Unstop | Hackathons, competitions, scholarships | India | Covers three of our weak categories at once. No public API; needs a partnership. |
+| Buddy4Study | Scholarships | India | Largest Indian scholarship aggregator. No public API. |
+| Apna | Jobs | India | Mobile-first; listings served through authenticated app endpoints. |
+| Instahyre | Jobs | India | Listings require login. |
+| Cutshort | Jobs | India | Authenticated listings only. |
+| MLH | Hackathons | Global | Behind Cloudflare. Probed and confirmed inaccessible. |
+
+---
+
+## D. Restricted — not implemented, and will not be bypassed
 
 | Source | Why |
 |---|---|
 | LinkedIn | No public listings API. Terms prohibit automated collection. |
-| Indeed | Publisher API retired for new applicants. Site is bot-protected. |
+| Indeed | Publisher API retired for new applicants. Bot-protected. |
 | Glassdoor | No public listings API. |
-| Naukri | Commercial licence via Info Edge. Site bot-protected, terms prohibit scraping. |
-| Hirist | Info Edge group, same posture as Naukri. |
-| Foundit (ex-Monster India) | No public API; enterprise data products only. |
-| Instahyre | Listings require login; terms prohibit automated extraction. |
-| Cutshort | Authenticated listings only, no documented partner API. |
-| Apna | Mobile-first; listings served through authenticated app endpoints. |
-| Internshala | Cloudflare bot protection; terms prohibit automated collection. |
-| Unstop | No public listings API; needs a partnership. |
-| HackerEarth | Public API covers assessments, not a job/challenge feed. |
+| HackerEarth | Public API covers assessments, not a challenge feed. |
 | HackerRank | APIs are per-customer and authenticated. |
 | AccioJob | No public API. |
-| HiringCafe | Aggregator with no public API — the underlying ATS boards are the better route anyway. |
+| HiringCafe | Aggregator with no public API — the underlying ATS boards are the better route. |
 
-None of these are bypassed. No CAPTCHA solving, no credential stuffing, no
-scraping behind a login.
+No CAPTCHA solving, no credential stuffing, no scraping behind a login.
 
-### Unavailable
+---
+
+## E. Unavailable
 
 | Source | Why |
 |---|---|
 | Wellfound (ex-AngelList Talent) | The public AngelList API was discontinued. Partner programme only. |
 
-## The India-first problem, stated plainly
+---
 
-This is the central limitation and it is structural, not a bug.
+## Honest category coverage
 
-The implemented connectors are **applicant-tracking systems**. Public ATS APIs
-are overwhelmingly used by US and European tech companies. Every Indian
-platform that actually carries fresher and internship volume — Internshala,
-Naukri, Foundit, Apna, Instahyre, Cutshort, Hirist, Freshersworld — is
-restricted, and none exposes a permitted public feed.
+Measured from the live database, not from the registry.
 
-So the catalog can reach Indian *offices of global companies* through these
-ATS boards, but it cannot currently reach Indian fresher and internship
-listings at all. Showing a thin, honestly-labelled catalog is the correct
-behaviour here; manufacturing listings to look populated is not.
+| Category | Listings | Where they come from |
+|---|---|---|
+| Full-time | 2063 | ATS boards |
+| Internship | 221 | ATS boards |
+| Part-time | 65 | ATS boards |
+| **Hackathon** | **79** | **Devpost + Devfolio** |
+| **Buildathon** | **2** | **Devpost + Devfolio** |
+| Program | 9 | Incidental, from ATS boards |
+| Research | 5 | Incidental, from ATS boards |
+| Competition | 0 | — |
+| Scholarship | 0 | — |
+| Fellowship | 0 | — |
 
-The realistic routes, in order of value:
+**Scholarships and fellowships remain at zero**, and no implemented
+connector can supply them. Every Indian scholarship aggregator is either
+bot-protected or requires a licence. The honest routes are a Buddy4Study or
+Unstop partnership, or per-portal extraction from government sites where
+terms permit — both real work, neither a quick integration.
 
-1. **Internshala data partnership** — the single highest-value unlock for a
-   student-facing product in India.
-2. **Freshersworld** — fresher-focused; evaluate whether a permitted feed exists.
-3. **More Indian ATS boards** — Indian startups do use Lever, Greenhouse and
-   Ashby. `--discover` finds them one company at a time; that is slow but
-   entirely compliant, and it is how `cred` was added.
+**Research and programs are incidental**, not covered: those nine and five
+listings are ATS postings that happened to be classified that way. A real
+research category needs university pages, which have no common format.
 
-## Verification status
+---
 
-"Verified end to end" means: fetched from the live source, normalised,
-persisted to PostgreSQL, queued through Redis, extracted, and read back
-through the product API.
+## The India-first problem
 
-| Connector | Live fetch | Persisted | Extracted | Served by API |
-|---|---|---|---|---|
-| Greenhouse | yes | yes | yes | yes |
-| Lever | yes | yes | yes | yes |
-| Ashby | yes | yes | yes | yes |
-| SmartRecruiters | yes | yes | yes | yes |
-| Workable | no | no | no | no |
-| Recruitee | no | no | no | no |
-| SerpApi | not run (no key) | — | — | — |
-| Reddit | not run (no credentials) | — | — | — |
+The implemented job connectors are **applicant-tracking systems**, and public
+ATS APIs skew heavily to US and European companies. Every Indian platform
+carrying fresher and internship volume is restricted.
+
+Hackathons are now the exception and the proof that it is solvable: Devfolio
+gave genuine Indian student coverage immediately, because it exposes a public
+endpoint and its robots policy permits it.
+
+The routes that remain, in order:
+
+1. **Internshala partnership** — internships and fresher jobs, the biggest gap.
+2. **Unstop partnership** — covers hackathons, competitions *and* scholarships.
+3. **Indian ATS boards via `--discover`** — slow, entirely compliant, needs no new code.

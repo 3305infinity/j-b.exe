@@ -1,5 +1,7 @@
 import { SOURCE_CATALOG } from "@/lib/sources/catalog";
 import { ashbyConnector } from "@/server/ingestion/connectors/ashby";
+import { devfolioConnector } from "@/server/ingestion/connectors/devfolio";
+import { devpostConnector } from "@/server/ingestion/connectors/devpost";
 import { greenhouseConnector } from "@/server/ingestion/connectors/greenhouse";
 import { leverConnector } from "@/server/ingestion/connectors/lever";
 import { placeholderConnectors } from "@/server/ingestion/connectors/placeholder";
@@ -20,6 +22,11 @@ import type { JobConnector } from "@/server/ingestion/types";
  */
 const IMPLEMENTED: JobConnector[] = [
   greenhouseConnector,
+  // The first non-job connectors. Hackathons, buildathons and competitions
+  // were all at zero: the six ATS connectors are job boards and cannot
+  // structurally carry them.
+  devpostConnector,
+  devfolioConnector,
   leverConnector,
   ashbyConnector,
   workableConnector,
