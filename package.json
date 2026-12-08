@@ -20,6 +20,7 @@
     "verify:integration": "tsx --conditions=react-server scripts/verify-integration.ts",
     "verify:e2e": "tsx --conditions=react-server scripts/verify-e2e.ts",
     "verify:real": "npm run verify:integration && npm run verify:e2e && npm run verify:auth && npm run verify:journey",
+    "links": "tsx --conditions=react-server scripts/check-links.ts",
     "verify:auth": "tsx scripts/verify-auth.ts",
     "verify:journey": "tsx scripts/verify-journey.ts",
     "verify:groq": "tsx --conditions=react-server scripts/verify-groq.ts"

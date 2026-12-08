@@ -81,6 +81,12 @@ export interface CatalogJob {
   /** Always the source's own URL. Never synthesised. */
   applicationUrl: string;
 
+  /** Whether that URL still reaches this posting. See server/links. */
+  linkStatus: string;
+  linkCheckedAt: string | null;
+  linkFinalUrl: string | null;
+  linkNote: string | null;
+
   lifecycle: CatalogLifecycle;
   lastSeenAt: string;
   lastVerifiedAt: string;

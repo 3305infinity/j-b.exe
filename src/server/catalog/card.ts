@@ -80,6 +80,16 @@ export function toCard(job: CatalogJob) {
 
     experienceLevel: job.experienceLevel,
     applicationUrl: job.applicationUrl,
+
+    /**
+     * Whether that link still works. Checked in the background, never on
+     * render — the UI reads this verdict and makes no request of its own.
+     */
+    link: {
+      status: job.linkStatus,
+      checkedAt: job.linkCheckedAt,
+      note: job.linkNote,
+    },
     sources: job.sources.map((s) => s.sourceId),
     intelligenceStatus: job.intelligenceStatus,
   };

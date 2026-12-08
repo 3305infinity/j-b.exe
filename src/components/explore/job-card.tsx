@@ -15,6 +15,7 @@ import {
 
 import { ApplyAction } from "@/components/explore/apply-action";
 import { FreshnessBadge } from "@/components/explore/freshness-badge";
+import { LinkWarning } from "@/components/explore/link-status";
 import { useToast } from "@/components/providers/toast-provider";
 import { Button } from "@/components/ui/button";
 import { OrgMark } from "@/components/ui/opportunity-card";
@@ -242,6 +243,9 @@ export function JobCard({ job }: { job: JobCardData }) {
             {job.freshness.state !== "fresh" && (
               <FreshnessBadge freshness={job.freshness} />
             )}
+
+            {/* Only renders for links we know are broken. */}
+            <LinkWarning link={job.link} />
           </div>
 
           {/* Skills the employer actually asked for. Inferred ones are never

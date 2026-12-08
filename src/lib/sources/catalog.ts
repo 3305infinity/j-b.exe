@@ -213,6 +213,25 @@ const PLATFORMS: SourceMeta[] = [
     complianceNote: "Not implemented.",
   },
   {
+    id: "remotive",
+    label: "Remotive",
+    kind: "PUBLIC_API",
+    defaultOpportunityType: "FULL_TIME",
+    group: "platform",
+    enabledByDefault: true,
+    /**
+     * Four a day, exactly as Remotive asks. Their terms state "max. 4 times
+     * a day" outright, so this interval is a condition of access rather
+     * than a tuning choice — do not lower it.
+     */
+    defaultSyncIntervalMinutes: 360,
+    minRequestIntervalMs: 2000,
+    accessRequirement: null,
+    complianceNote:
+      "Public API. Terms require linking back to the Remotive URL, crediting Remotive as the source, not republishing onward, not gating listings behind signup, and at most 4 requests a day. All are met: the apply link is theirs, attribution is shown, and browsing is public.",
+    docsUrl: "https://remotive.com/api-documentation",
+  },
+  {
     id: "devpost",
     label: "Devpost",
     kind: "PUBLIC_API",

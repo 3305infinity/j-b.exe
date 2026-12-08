@@ -74,6 +74,12 @@ export class MemoryCatalogRepository implements CatalogRepository {
       descriptionHtml: normalized?.descriptionHtml ?? null,
 
       applicationUrl: stored.applicationUrl,
+      // The in-memory store has no link checker behind it, and saying
+      // PENDING is honest: nothing has verified these.
+      linkStatus: "PENDING",
+      linkCheckedAt: null,
+      linkFinalUrl: null,
+      linkNote: null,
 
       lifecycle: stored.lifecycle,
       lastSeenAt: stored.lastSeenAt,

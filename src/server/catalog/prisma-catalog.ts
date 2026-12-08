@@ -338,6 +338,10 @@ export class PrismaCatalogRepository implements CatalogRepository {
       descriptionHtml: row.descriptionHtml,
 
       applicationUrl: row.applicationUrl,
+      linkStatus: row.linkStatus,
+      linkCheckedAt: row.linkCheckedAt?.toISOString() ?? null,
+      linkFinalUrl: row.linkFinalUrl,
+      linkNote: row.linkNote,
 
       lifecycle: row.lifecycle as CatalogLifecycle,
       lastSeenAt: row.lastSeenAt.toISOString(),

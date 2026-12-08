@@ -36,6 +36,14 @@ export const QUEUE_NAMES = {
   intelligence: "intelligence",
   /** Move past-deadline listings to EXPIRED. */
   expiry: "expiry",
+  /**
+   * Check that application links still reach their posting.
+   *
+   * A queue rather than a request-time check: verifying on render would
+   * fire an outbound request per card per page view, hammering employers'
+   * sites and making Discover as slow as the slowest ATS.
+   */
+  linkCheck: "link-check",
   /** "Closes in 3 days" nudges for saved opportunities. */
   deadlineReminders: "deadline-reminders",
   /** Sunday Wrapped digests. */
@@ -61,6 +69,11 @@ export interface JobPayloads {
     rulesOnly?: boolean;
   };
   [QUEUE_NAMES.expiry]: Record<string, never>;
+  [QUEUE_NAMES.linkCheck]: {
+    /** Specific listings, or omit to take the oldest unchecked batch. */
+    opportunityIds?: string[];
+    limit?: number;
+  };
   [QUEUE_NAMES.deadlineReminders]: { userId: string; opportunityId: string };
   [QUEUE_NAMES.weeklyWrapped]: { userId: string };
 }
@@ -169,6 +182,28 @@ export async function scheduleAllSources(): Promise<{
         name: QUEUE_NAMES.expiry,
         data: {},
         opts: { removeOnComplete: 10 },
+      },
+    );
+  }
+
+  /**
+   * Link verification, hourly.
+   *
+   * Each run takes a bounded batch of the longest-unchecked listings, so
+   * the backlog drains steadily without any one run being long enough to
+   * be worth interrupting. Hourly rather than daily because a dead apply
+   * link is the most damaging thing this product can show, and the check
+   * costs one HEAD request per listing.
+   */
+  const linkQueue = getQueue(QUEUE_NAMES.linkCheck);
+  if (linkQueue) {
+    await linkQueue.upsertJobScheduler(
+      "link-check:hourly",
+      { every: 60 * 60_000 },
+      {
+        name: QUEUE_NAMES.linkCheck,
+        data: { limit: 200 },
+        opts: { removeOnComplete: 24, removeOnFail: 50 },
       },
     );
   }

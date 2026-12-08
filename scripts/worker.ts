@@ -14,6 +14,7 @@ import {
   startIngestionWorker,
 } from "../src/server/workers/ingestion-worker";
 import { startIntelligenceWorker } from "../src/server/workers/intelligence-worker";
+import { startLinkCheckWorker } from "../src/server/workers/link-worker";
 import { closeQueues, isQueueEnabled, scheduleAllSources } from "../src/server/queue";
 
 async function main() {
@@ -38,6 +39,8 @@ async function main() {
     // newly ingested listing, every reprocess — sits in Redis forever and
     // the catalog silently never gains intelligence.
     startIntelligenceWorker(),
+    // Application links go stale silently; nothing else notices.
+    startLinkCheckWorker(),
   ].filter((w) => w !== null);
 
   console.log(`\n${workers.length} worker(s) running. Ctrl+C to stop.`);

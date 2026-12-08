@@ -347,6 +347,17 @@ model Opportunity {
   /// Hash of the fields that matter, to detect real content changes.
   contentHash String?
 
+  /// Whether `applicationUrl` still reaches this specific posting.
+  ///
+  /// Not a boolean on purpose: an HTTP 200 is not proof. Expired postings
+  /// routinely redirect to a careers index and answer 200 from there, which
+  /// is why REDIRECTED is its own verdict and why the final URL is kept.
+  linkStatus     LinkStatus @default(PENDING)
+  linkCheckedAt  DateTime?
+  linkHttpStatus Int?
+  linkFinalUrl   String?
+  linkNote       String?
+
   sources      OpportunitySource[]
   savedBy      SavedOpportunity[]
   applications Application[]
@@ -361,6 +372,23 @@ model Opportunity {
   @@index([lifecycle, lastSeenAt])
   @@index([deadline])
   @@index([postedAt])
+  @@index([linkStatus, linkCheckedAt])
+}
+
+enum LinkStatus {
+  /// Never checked.
+  PENDING
+  /// Reaches a page that still looks like this posting.
+  OK
+  /// Resolved, but landed on something generic — a careers index or a site
+  /// root. Probably gone, despite the 200.
+  REDIRECTED
+  /// 4xx or 5xx.
+  DEAD
+  /// DNS failure, timeout, connection reset.
+  UNREACHABLE
+  /// Refused by bot protection; we cannot tell either way.
+  BLOCKED
 }
 
 /// A single source's view of a canonical Opportunity.

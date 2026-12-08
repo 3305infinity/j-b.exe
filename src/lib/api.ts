@@ -122,6 +122,17 @@ export interface JobCard {
   intelligenceStatus: string;
   lifecycle: string;
   freshness: Freshness;
+  /**
+   * Whether the application URL still reaches this posting.
+   *
+   * Verified in the background, never on render. PENDING means exactly
+   * that — not checked — and is reported as such rather than assumed good.
+   */
+  link: {
+    status: "PENDING" | "OK" | "REDIRECTED" | "DEAD" | "UNREACHABLE" | "BLOCKED";
+    checkedAt: string | null;
+    note: string | null;
+  };
 }
 
 /**

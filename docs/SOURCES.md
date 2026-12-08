@@ -33,8 +33,18 @@ them as silent gaps.
 | **Lever** | Jobs, internships | Global | Public JSON API | rarely | yes | cred |
 | **Devpost** | Hackathons, competitions | Global | Public JSON API | **often** | yes | open |
 | **Devfolio** | Hackathons | **India-first** | Public JSON API | **yes** | yes | application_open |
+| **Remotive** | Remote jobs | Global | Public JSON API | no | yes | all |
 
-**Devpost and Devfolio are new in this phase** and are the first non-job
+**Remotive** is new. Its terms are published inside the payload and are
+specific: link back to the Remotive URL, credit Remotive as the source, do
+not republish onward, do not gate listings behind signup, and request at
+most four times a day. All five are met — the apply link is theirs,
+attribution shows on every card, browsing is public, and the sync interval
+is set to 360 minutes precisely because four a day is a condition of access
+rather than a tuning choice. Their public feed currently holds 14 jobs in
+total; that is the whole feed, not a paging limit.
+
+**Devpost and Devfolio** and are the first non-job
 connectors. Hackathons, buildathons and competitions were all at exactly
 zero before them: the six ATS connectors are job boards and structurally
 cannot carry anything else.
@@ -121,6 +131,32 @@ No CAPTCHA solving, no credential stuffing, no scraping behind a login.
 | Wellfound (ex-AngelList Talent) | The public AngelList API was discontinued. Partner programme only. |
 
 ---
+
+## Link verification
+
+Every listing's application URL is checked in the background — never on
+render, which would fire an outbound request per card per page view.
+
+The verdict is deliberately not a boolean, because an HTTP 200 is not proof.
+Expired postings on every ATS here redirect to a careers index or the
+company's board root and answer 200 from there; calling those verified would
+attach a confident tick to a dead link.
+
+| Verdict | Meaning |
+|---|---|
+| `OK` | Reaches a page that still looks like this posting |
+| `REDIRECTED` | Resolved, but climbed to an index or site root — probably taken down |
+| `DEAD` | 4xx or 5xx |
+| `UNREACHABLE` | DNS failure, timeout, reset — we could not tell |
+| `BLOCKED` | Refused by bot protection — we could not tell |
+| `PENDING` | Not checked yet, and says so |
+
+Only `DEAD` and `REDIRECTED` warn the user. `BLOCKED` and `UNREACHABLE` mean
+we failed to check, and warning on those would train people to ignore the
+warning — which would waste the real ones.
+
+Runs hourly through BullMQ in bounded batches, oldest-unchecked first, with
+each result written as it completes so an interrupted run keeps its work.
 
 ## Honest category coverage
 
