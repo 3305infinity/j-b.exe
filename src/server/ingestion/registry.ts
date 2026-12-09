@@ -3,6 +3,7 @@ import { ashbyConnector } from "@/server/ingestion/connectors/ashby";
 import { devfolioConnector } from "@/server/ingestion/connectors/devfolio";
 import { devpostConnector } from "@/server/ingestion/connectors/devpost";
 import { arbeitnowConnector } from "@/server/ingestion/connectors/arbeitnow";
+import { hnHiringConnector } from "@/server/ingestion/connectors/hnhiring";
 import { jobicyConnector } from "@/server/ingestion/connectors/jobicy";
 import { remotiveConnector } from "@/server/ingestion/connectors/remotive";
 import { greenhouseConnector } from "@/server/ingestion/connectors/greenhouse";
@@ -35,6 +36,7 @@ const IMPLEMENTED: JobConnector[] = [
   remotiveConnector,
   jobicyConnector,
   arbeitnowConnector,
+  hnHiringConnector,
   leverConnector,
   ashbyConnector,
   workableConnector,

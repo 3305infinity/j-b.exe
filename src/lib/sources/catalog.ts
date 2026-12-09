@@ -213,6 +213,20 @@ const PLATFORMS: SourceMeta[] = [
     complianceNote: "Not implemented.",
   },
   {
+    id: "hnhiring",
+    label: "Hacker News (Who's Hiring)",
+    kind: "PUBLIC_API",
+    defaultOpportunityType: "FULL_TIME",
+    group: "platform",
+    enabledByDefault: true,
+    defaultSyncIntervalMinutes: 720,
+    minRequestIntervalMs: 1500,
+    accessRequirement: null,
+    complianceNote:
+      "Hacker News's own search API, operated by Algolia on HN's behalf and publicly documented. No key. The link on each post is the employer's own posting, so the application URL is the company's page rather than an aggregator's.",
+    docsUrl: "https://hn.algolia.com/api",
+  },
+  {
     id: "arbeitnow",
     label: "Arbeitnow",
     kind: "PUBLIC_API",
