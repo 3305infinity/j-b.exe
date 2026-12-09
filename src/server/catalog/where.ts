@@ -75,6 +75,15 @@ export function buildWhere(
     and.push({ roleCategory: { in: filters.roleCategories as never[] } });
   }
 
+  /**
+   * Exact country match, never a substring: "India" must not match
+   * "Indiana". A listing whose country could not be resolved is excluded
+   * rather than included hopefully — unknown is not a match.
+   */
+  if (filters.countries?.length) {
+    and.push({ country: { in: filters.countries } });
+  }
+
   if (filters.location) {
     and.push({ location: { contains: filters.location, mode: "insensitive" } });
   }

@@ -11,6 +11,14 @@ import type { CatalogQuery } from "@/server/catalog/types";
  */
 export interface ExploreFilters extends CatalogQuery {
   location?: string;
+  /**
+   * Country names, matched exactly against the parsed `country` column.
+   *
+   * Distinct from `location`, which is a substring search over the
+   * employer's own wording. A country filter has to be exact, or "India"
+   * would match "Indiana".
+   */
+  countries?: string[];
   roleCategories?: string[];
   gradBatches?: number[];
   degrees?: string[];
@@ -69,6 +77,7 @@ export function parseExploreFilters(params: URLSearchParams): ExploreFilters {
 
     location: params.get("loc")?.trim() || undefined,
     roleCategories: list(params, "role"),
+    countries: list(params, "country"),
     gradBatches: batches && batches.length > 0 ? batches : undefined,
     degrees: list(params, "degree"),
     branches: list(params, "branch"),
@@ -92,6 +101,7 @@ export function countActiveFilters(f: ExploreFilters): number {
   n += f.types?.length ?? 0;
   n += f.modes?.length ?? 0;
   n += f.roleCategories?.length ?? 0;
+  n += f.countries?.length ?? 0;
   n += f.requiredSkillIds?.length ?? 0;
   n += f.gradBatches?.length ?? 0;
   n += f.degrees?.length ?? 0;

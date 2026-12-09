@@ -183,6 +183,7 @@ export interface Facets {
   experienceLevels: { value: string; count: number }[];
   companies: { slug: string; name: string; count: number }[];
   locations: string[];
+  countries: { value: string; count: number }[];
   sources: { value: string; count: number }[];
 }
 

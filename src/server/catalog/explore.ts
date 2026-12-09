@@ -184,7 +184,7 @@ export async function searchExplore(
 export async function exploreFacets(client?: PrismaClient) {
   const db = client ?? getPrisma();
 
-  const [types, modes, companies, locations, sources, experience] =
+  const [types, modes, companies, locations, sources, experience, countries] =
     await Promise.all([
       db.opportunity.groupBy({
         by: ["type"],
@@ -214,6 +214,13 @@ export async function exploreFacets(client?: PrismaClient) {
         where: { lifecycle: { in: VISIBLE as never } },
         _count: true,
       }),
+      // Real counts per country, so the India filter can show how many
+      // listings it will actually return before it is applied.
+      db.opportunity.groupBy({
+        by: ["country"],
+        where: { lifecycle: { in: VISIBLE as never }, country: { not: null } },
+        _count: true,
+      }),
     ]);
 
   const count = (row: { _count: unknown }) => row._count as unknown as number;
@@ -229,6 +236,10 @@ export async function exploreFacets(client?: PrismaClient) {
       .filter((c) => c._count.opportunities > 0)
       .map((c) => ({ slug: c.slug, name: c.name, count: c._count.opportunities })),
     locations: locations.map((l) => l.location!).filter(Boolean),
+    countries: countries
+      .filter((c) => c.country)
+      .map((c) => ({ value: c.country!, count: count(c) }))
+      .sort((a, b) => b.count - a.count),
     sources: sources.map((s) => ({ value: s.sourceId, count: count(s) })),
   };
 }

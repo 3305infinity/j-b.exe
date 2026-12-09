@@ -16,6 +16,8 @@ export interface Filters {
   types: string[];
   modes: string[];
   roleCategories: string[];
+  /** Exact country names, e.g. ["India"]. */
+  countries: string[];
   location: string;
   /** Company *slug*, not its display name — the API filters on slug. */
   company: string;
@@ -39,6 +41,7 @@ export const EMPTY_FILTERS: Filters = {
   types: [],
   modes: [],
   roleCategories: [],
+  countries: [],
   location: "",
   company: "",
   skills: [],
@@ -62,6 +65,7 @@ const KEYS = {
   types: "type",
   modes: "mode",
   roleCategories: "role",
+  countries: "country",
   location: "loc",
   company: "company",
   skills: "skills",
@@ -97,6 +101,7 @@ export function parseFilters(params: URLSearchParams): Filters {
     types: list(params, KEYS.types),
     modes: list(params, KEYS.modes),
     roleCategories: list(params, KEYS.roleCategories),
+    countries: list(params, KEYS.countries),
     location: params.get(KEYS.location) ?? "",
     company: params.get(KEYS.company) ?? "",
     skills: list(params, KEYS.skills),
@@ -129,6 +134,7 @@ export function serializeFilters(f: Filters): string {
   if (f.modes.length) p.set(KEYS.modes, f.modes.join(","));
   if (f.roleCategories.length)
     p.set(KEYS.roleCategories, f.roleCategories.join(","));
+  if (f.countries.length) p.set(KEYS.countries, f.countries.join(","));
   if (f.skills.length) p.set(KEYS.skills, f.skills.join(","));
   if (f.batches.length) p.set(KEYS.batches, f.batches.join(","));
   if (f.degrees.length) p.set(KEYS.degrees, f.degrees.join(","));
@@ -159,6 +165,7 @@ export function countActiveFilters(f: Filters): number {
   n += f.types.length;
   n += f.modes.length;
   n += f.roleCategories.length;
+  n += f.countries.length;
   n += f.skills.length;
   n += f.batches.length;
   n += f.degrees.length;

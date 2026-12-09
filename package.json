@@ -22,6 +22,7 @@
     "verify:e2e": "tsx --conditions=react-server scripts/verify-e2e.ts",
     "verify:real": "npm run verify:integration && npm run verify:e2e && npm run verify:auth && npm run verify:journey",
     "discover:boards": "tsx --conditions=react-server scripts/discover-boards.ts",
+    "backfill:country": "tsx --conditions=react-server scripts/backfill-country.ts",
     "links": "tsx --conditions=react-server scripts/check-links.ts",
     "verify:auth": "tsx scripts/verify-auth.ts",
     "verify:journey": "tsx scripts/verify-journey.ts",

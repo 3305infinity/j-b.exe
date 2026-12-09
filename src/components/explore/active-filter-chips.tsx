@@ -92,6 +92,14 @@ export function ActiveFilterChips({ facets }: { facets?: Facets }) {
     });
   });
 
+  filters.countries.forEach((c) =>
+    chips.push({
+      key: `country-${c}`,
+      label: c,
+      clear: () => toggleValue("countries", c),
+    }),
+  );
+
   filters.skills.forEach((s) =>
     chips.push({
       key: `skill-${s}`,

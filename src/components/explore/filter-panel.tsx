@@ -160,6 +160,14 @@ export function FilterPanel({
   const locations = React.useMemo(() => facets?.locations ?? [], [facets]);
   const sources = React.useMemo(() => facets?.sources ?? [], [facets]);
 
+  /** India first, then by volume. */
+  const countries = React.useMemo(() => {
+    const all = facets?.countries ?? [];
+    const india = all.filter((c) => c.value === "India");
+    const rest = all.filter((c) => c.value !== "India");
+    return [...india, ...rest];
+  }, [facets]);
+
   // The slider needs concrete numbers; the filter itself stays nullable so
   // "no floor set" and "a floor of ₹0" remain different things.
   const minStipend = filters.minStipend ?? 0;
@@ -279,6 +287,39 @@ export function FilterPanel({
               />
             );
           })}
+        </Group>
+
+        {/*
+          Country, above work mode because this is an India-first product
+          and "where in the world" is the question most users answer first.
+          India is pinned to the top when present rather than left to sort
+          by count, where it would sit below the US.
+        */}
+        <Group title="Country" count={filters.countries.length} defaultOpen>
+          {countries.length === 0 ? (
+            <p className="text-[12px] text-muted-2">
+              No country has been resolved yet.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {countries.slice(0, 14).map((c) => (
+                <Pill
+                  key={c.value}
+                  active={filters.countries.includes(c.value)}
+                  onClick={() => toggleValue("countries", c.value)}
+                >
+                  {c.value}
+                  <span className="ml-1 text-[10.5px] text-muted-2">
+                    {c.count}
+                  </span>
+                </Pill>
+              ))}
+            </div>
+          )}
+          <p className="mt-2 text-[11.5px] leading-relaxed text-muted-2">
+            Listings whose country the employer did not state are excluded by
+            this filter rather than assumed.
+          </p>
         </Group>
 
         <Group title="Work mode" count={filters.modes.length} defaultOpen>

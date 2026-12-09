@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { resolveCountry } from "@/server/ingestion/country";
 import { clean, companyKey, companyMark, slugify } from "@/server/ingestion/text";
 import type { RawJob } from "@/server/ingestion/types";
 
@@ -307,7 +308,13 @@ export function normalize(
 
     location,
     city: clean(job.city) ?? null,
-    country: clean(job.country) ?? null,
+    /**
+     * The country, read from the location when the feed has no country
+     * field — which is most of them. "Bengaluru, India" states the country
+     * plainly; it was simply never parsed out, leaving 5,828 of 8,790
+     * active listings with a null country and no workable India filter.
+     */
+    country: resolveCountry(clean(job.location), clean(job.country)),
     mode: classifyMode(job),
 
     salaryMin: hasSalary ? (salary!.min ?? null) : null,
