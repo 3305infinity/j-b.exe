@@ -19,10 +19,26 @@ every `findMany` returns `any[]`, so every `row` parameter loses its type
 and `noImplicitAny` reports each one. Chasing those individually would be
 chasing symptoms.
 
-`postinstall: prisma generate` fixes it, and runs on every host that
-installs dependencies — Vercel, Docker, CI — without special configuration.
 Generation needs no database: it reads `prisma/schema.prisma` only, so it
 works at build time with no `DATABASE_URL` set.
+
+It is wired in **two** places, deliberately:
+
+| Hook | Runs when | Why it is not enough on its own |
+|---|---|---|
+| `postinstall` | after `npm install` / `npm ci` | Skipped entirely if the host installs with `--ignore-scripts`, or if a platform's Install Command is overridden. |
+| `build` | every build, always | Only reached if the platform actually runs `npm run build`. |
+
+Belt and braces, because the two failure modes are disjoint. A host that
+skips install scripts still generates during the build; a host with a
+warm `node_modules` still generates during the build. The duplicate run
+costs under a second — `prisma generate` is idempotent.
+
+`vercel.json` pins `buildCommand` to `npm run build` so that a Build
+Command set in the Vercel dashboard cannot quietly bypass the build
+script. Settings in `vercel.json` take precedence over dashboard
+settings, which is the point: the build is defined in the repo, where it
+can be reviewed, not in a web form nobody can diff.
 
 ## Environment variables
 
