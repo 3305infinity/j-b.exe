@@ -2,6 +2,8 @@ import { SOURCE_CATALOG } from "@/lib/sources/catalog";
 import { ashbyConnector } from "@/server/ingestion/connectors/ashby";
 import { devfolioConnector } from "@/server/ingestion/connectors/devfolio";
 import { devpostConnector } from "@/server/ingestion/connectors/devpost";
+import { arbeitnowConnector } from "@/server/ingestion/connectors/arbeitnow";
+import { jobicyConnector } from "@/server/ingestion/connectors/jobicy";
 import { remotiveConnector } from "@/server/ingestion/connectors/remotive";
 import { greenhouseConnector } from "@/server/ingestion/connectors/greenhouse";
 import { leverConnector } from "@/server/ingestion/connectors/lever";
@@ -31,6 +33,8 @@ const IMPLEMENTED: JobConnector[] = [
   // Remote-first jobs, which the company-by-company ATS boards reach only
   // by accident.
   remotiveConnector,
+  jobicyConnector,
+  arbeitnowConnector,
   leverConnector,
   ashbyConnector,
   workableConnector,
