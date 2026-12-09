@@ -81,6 +81,96 @@ const COUNTRY_ALIASES: [string, string[]][] = [
 ];
 
 /**
+ * ISO 3166-1 alpha-2, in full.
+ *
+ * Used for one narrow purpose: a feed that fills its *own* country column
+ * with a bare code. There the code is unambiguous — the employer put it in
+ * a field labelled "country" — so it can be expanded safely.
+ *
+ * This exists because a partial list silently corrupts the facet rather
+ * than failing. An unrecognised code used to fall through to the raw
+ * value, so "hu" became its own bucket beside "Hungary", "gb" sat beside
+ * "United Kingdom", and a country filter found a fraction of its listings.
+ * Each missing code is one more split country, and there is no error to
+ * notice. Completeness is the only state of this table that is correct.
+ *
+ * It is deliberately NOT consulted when scanning free location text, where
+ * a two-letter token is usually a state or an abbreviation, not a country.
+ */
+const ISO_A2: Record<string, string> = {
+  af: "Afghanistan", ax: "Åland Islands", al: "Albania", dz: "Algeria",
+  as: "American Samoa", ad: "Andorra", ao: "Angola", ai: "Anguilla",
+  aq: "Antarctica", ag: "Antigua and Barbuda", ar: "Argentina",
+  am: "Armenia", aw: "Aruba", au: "Australia", at: "Austria",
+  az: "Azerbaijan", bs: "Bahamas", bh: "Bahrain", bd: "Bangladesh",
+  bb: "Barbados", by: "Belarus", be: "Belgium", bz: "Belize", bj: "Benin",
+  bm: "Bermuda", bt: "Bhutan", bo: "Bolivia", bq: "Bonaire",
+  ba: "Bosnia and Herzegovina", bw: "Botswana", bv: "Bouvet Island",
+  br: "Brazil", io: "British Indian Ocean Territory", bn: "Brunei",
+  bg: "Bulgaria", bf: "Burkina Faso", bi: "Burundi", cv: "Cabo Verde",
+  kh: "Cambodia", cm: "Cameroon", ca: "Canada", ky: "Cayman Islands",
+  cf: "Central African Republic", td: "Chad", cl: "Chile", cn: "China",
+  cx: "Christmas Island", cc: "Cocos Islands", co: "Colombia",
+  km: "Comoros", cd: "DR Congo", cg: "Congo", ck: "Cook Islands",
+  cr: "Costa Rica", ci: "Côte d'Ivoire", hr: "Croatia", cu: "Cuba",
+  cw: "Curaçao", cy: "Cyprus", cz: "Czechia", dk: "Denmark",
+  dj: "Djibouti", dm: "Dominica", do: "Dominican Republic", ec: "Ecuador",
+  eg: "Egypt", sv: "El Salvador", gq: "Equatorial Guinea", er: "Eritrea",
+  ee: "Estonia", sz: "Eswatini", et: "Ethiopia", fk: "Falkland Islands",
+  fo: "Faroe Islands", fj: "Fiji", fi: "Finland", fr: "France",
+  gf: "French Guiana", pf: "French Polynesia",
+  tf: "French Southern Territories", ga: "Gabon", gm: "Gambia",
+  ge: "Georgia", de: "Germany", gh: "Ghana", gi: "Gibraltar", gr: "Greece",
+  gl: "Greenland", gd: "Grenada", gp: "Guadeloupe", gu: "Guam",
+  gt: "Guatemala", gg: "Guernsey", gn: "Guinea", gw: "Guinea-Bissau",
+  gy: "Guyana", ht: "Haiti", hm: "Heard Island and McDonald Islands",
+  va: "Vatican City", hn: "Honduras", hk: "Hong Kong", hu: "Hungary",
+  is: "Iceland", in: "India", id: "Indonesia", ir: "Iran", iq: "Iraq",
+  ie: "Ireland", im: "Isle of Man", il: "Israel", it: "Italy",
+  jm: "Jamaica", jp: "Japan", je: "Jersey", jo: "Jordan",
+  kz: "Kazakhstan", ke: "Kenya", ki: "Kiribati", kp: "North Korea",
+  kr: "South Korea", kw: "Kuwait", kg: "Kyrgyzstan", la: "Laos",
+  lv: "Latvia", lb: "Lebanon", ls: "Lesotho", lr: "Liberia", ly: "Libya",
+  li: "Liechtenstein", lt: "Lithuania", lu: "Luxembourg", mo: "Macao",
+  mg: "Madagascar", mw: "Malawi", my: "Malaysia", mv: "Maldives",
+  ml: "Mali", mt: "Malta", mh: "Marshall Islands", mq: "Martinique",
+  mr: "Mauritania", mu: "Mauritius", yt: "Mayotte", mx: "Mexico",
+  fm: "Micronesia", md: "Moldova", mc: "Monaco", mn: "Mongolia",
+  me: "Montenegro", ms: "Montserrat", ma: "Morocco", mz: "Mozambique",
+  mm: "Myanmar", na: "Namibia", nr: "Nauru", np: "Nepal",
+  nl: "Netherlands", nc: "New Caledonia", nz: "New Zealand",
+  ni: "Nicaragua", ne: "Niger", ng: "Nigeria", nu: "Niue",
+  nf: "Norfolk Island", mk: "North Macedonia",
+  mp: "Northern Mariana Islands", no: "Norway", om: "Oman",
+  pk: "Pakistan", pw: "Palau", ps: "Palestine", pa: "Panama",
+  pg: "Papua New Guinea", py: "Paraguay", pe: "Peru", ph: "Philippines",
+  pn: "Pitcairn", pl: "Poland", pt: "Portugal", pr: "Puerto Rico",
+  qa: "Qatar", re: "Réunion", ro: "Romania", ru: "Russia", rw: "Rwanda",
+  bl: "Saint Barthélemy", sh: "Saint Helena", kn: "Saint Kitts and Nevis",
+  lc: "Saint Lucia", mf: "Saint Martin",
+  pm: "Saint Pierre and Miquelon",
+  vc: "Saint Vincent and the Grenadines", ws: "Samoa", sm: "San Marino",
+  st: "Sao Tome and Principe", sa: "Saudi Arabia", sn: "Senegal",
+  rs: "Serbia", sc: "Seychelles", sl: "Sierra Leone", sg: "Singapore",
+  sx: "Sint Maarten", sk: "Slovakia", si: "Slovenia",
+  sb: "Solomon Islands", so: "Somalia", za: "South Africa",
+  gs: "South Georgia and the South Sandwich Islands", ss: "South Sudan",
+  es: "Spain", lk: "Sri Lanka", sd: "Sudan", sr: "Suriname",
+  sj: "Svalbard and Jan Mayen", se: "Sweden", ch: "Switzerland",
+  sy: "Syria", tw: "Taiwan", tj: "Tajikistan", tz: "Tanzania",
+  th: "Thailand", tl: "Timor-Leste", tg: "Togo", tk: "Tokelau",
+  to: "Tonga", tt: "Trinidad and Tobago", tn: "Tunisia", tr: "Turkey",
+  tm: "Turkmenistan", tc: "Turks and Caicos Islands", tv: "Tuvalu",
+  ug: "Uganda", ua: "Ukraine", ae: "United Arab Emirates",
+  gb: "United Kingdom", us: "United States",
+  um: "United States Minor Outlying Islands", uy: "Uruguay",
+  uz: "Uzbekistan", vu: "Vanuatu", ve: "Venezuela", vn: "Vietnam",
+  vg: "British Virgin Islands", vi: "United States Virgin Islands",
+  wf: "Wallis and Futuna", eh: "Western Sahara", ye: "Yemen",
+  zm: "Zambia", zw: "Zimbabwe",
+};
+
+/**
  * Two-letter codes are only honoured as a *trailing* token.
  *
  * "IN" and "IT" and "DE" appear inside ordinary words and place names, so
@@ -183,8 +273,17 @@ export function resolveCountry(
   if (stated) {
     // Normalise the source's own value through the same table, so "USA"
     // and "United States" do not become two different countries.
-    const canonical = matchCountryName(normalise(stated));
-    return canonical ?? stated;
+    const statedText = normalise(stated);
+    const canonical = matchCountryName(statedText);
+    if (canonical) return canonical;
+    // A bare two-letter code in a field the feed itself labelled "country"
+    // is unambiguous, unlike the same two letters loose in location text —
+    // so here, and only here, the full ISO table applies.
+    if (/^[a-z]{2}$/.test(statedText)) {
+      const iso = ISO_A2[statedText];
+      if (iso) return iso;
+    }
+    return stated;
   }
 
   if (!location) return null;

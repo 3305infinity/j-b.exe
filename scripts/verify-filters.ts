@@ -22,6 +22,7 @@ import {
   serializeFilters,
   type Filters,
 } from "../src/lib/explore-filters";
+import { resolveCountry } from "../src/server/ingestion/country";
 import { buildWhere } from "../src/server/catalog/where";
 import {
   MAX_LIMIT,
@@ -374,6 +375,78 @@ section("Client filter state");
     serialized,
   );
 }
+
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Country resolution.
+ *
+ * The country filter matches exactly, so an un-expanded ISO code is not a
+ * cosmetic flaw — it is a second bucket for a country that already has one.
+ * The live facet really did read `India: 172`, `in: 285`, `IN: 266`, and the
+ * filter returned a quarter of the listings it should have. Nothing errors
+ * when that happens, which is why it needs a test rather than vigilance.
+ */
+console.log("\nCountry resolution");
+
+/** [location, explicit, expected] */
+const COUNTRY_CASES: [string | null, string | null, string | null][] = [
+  // Codes that were each splitting a country into two buckets.
+  [null, "in", "India"],
+  [null, "IN", "India"],
+  [null, "gb", "United Kingdom"],
+  [null, "hu", "Hungary"],
+  [null, "LU", "Luxembourg"],
+  // Spellings of one country must converge on one name.
+  [null, "USA", "United States"],
+  [null, "us", "United States"],
+  [null, "United States", "United States"],
+  // Parsed out of the employer's own location text.
+  ["Bengaluru, India", null, "India"],
+  ["Milan, Italy", null, "Italy"],
+  ["Mumbai", null, "India"],
+  // A two-letter token loose in location text is a state or an
+  // abbreviation far more often than a country, so it is never read as
+  // one — "li" is a valid ISO code (Liechtenstein) and must still not
+  // match here.
+  ["Ho Chi Minh city, li", null, null],
+  ["Austin, TX", null, "United States"],
+  // Unknown stays unknown; nothing is invented.
+  ["Remote", null, null],
+  [null, "zz", "zz"],
+];
+
+for (const [location, explicit, expected] of COUNTRY_CASES) {
+  const got = resolveCountry(location, explicit);
+  check(
+    `${JSON.stringify(explicit ?? location)} resolves to ${JSON.stringify(expected)}`,
+    got === expected,
+    `got ${JSON.stringify(got)}`,
+  );
+}
+
+/**
+ * A spread across the alphabet, including the codes this repo has actually
+ * seen in feeds. Any of these falling through to its raw value means the
+ * ISO table has a hole, and a hole means a split bucket.
+ */
+const ISO_SPREAD = [
+  "ar", "au", "be", "bg", "br", "ca", "ch", "cn", "cr", "cz", "de", "dk",
+  "ee", "es", "fi", "fr", "gb", "gr", "hu", "ie", "il", "in", "it", "jp",
+  "kz", "lu", "mx", "my", "nl", "no", "pe", "ph", "pl", "pt", "ro", "rs",
+  "se", "sg", "si", "sk", "th", "tr", "ua", "us", "vn", "za",
+];
+
+const unexpanded = ISO_SPREAD.filter((code) => {
+  const got = resolveCountry(null, code);
+  return got === null || got === code || got.length <= 2;
+});
+
+check(
+  `all ${ISO_SPREAD.length} sampled ISO codes expand to a country name`,
+  unexpanded.length === 0,
+  unexpanded.length ? `still raw: ${unexpanded.join(", ")}` : "",
+);
 
 /* -------------------------------------------------------------------------- */
 
