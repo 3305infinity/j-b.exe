@@ -1,0 +1,87 @@
+# Deployment
+
+## The Prisma client must be generated on the build host
+
+`@prisma/client` ships as a stub. The real client — the one that actually
+exports `PrismaClient` and `Prisma` — is written into `node_modules` by
+`prisma generate`, and `node_modules` is not committed.
+
+Without that step a hosted build fails in a way that looks unrelated to
+Prisma:
+
+```
+Module '"@prisma/client"' has no exported member 'PrismaClient'
+Parameter 'row' implicitly has an 'any' type        (× 20 more)
+```
+
+The second error is a cascade from the first. With no generated types,
+every `findMany` returns `any[]`, so every `row` parameter loses its type
+and `noImplicitAny` reports each one. Chasing those individually would be
+chasing symptoms.
+
+`postinstall: prisma generate` fixes it, and runs on every host that
+installs dependencies — Vercel, Docker, CI — without special configuration.
+Generation needs no database: it reads `prisma/schema.prisma` only, so it
+works at build time with no `DATABASE_URL` set.
+
+## Environment variables
+
+Required for the app to serve data:
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Postgres. Use the **session pooler** on a hosted Postgres, not the direct host — see below. |
+| `BETTER_AUTH_SECRET` | 32+ characters. The app refuses to boot in production without it. |
+| `BETTER_AUTH_URL` | The deployed origin, e.g. `https://jbfinder.vercel.app`. Verification and reset links are built from it. |
+
+Optional:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `REDIS_URL` | — | Without it the queue is disabled and ingestion runs inline. |
+| `INGESTION_STORE` | — | Set to `prisma` to persist. Unset uses in-memory stores. |
+| `DATABASE_POOL_MAX` | 5 | Per-process connection cap. See below. |
+| `AUTH_SIGNIN_MAX` / `AUTH_SIGNUP_MAX` | 5 / 5 | Rate-limit ceilings. Raise on a test host; they cannot be switched off. |
+
+## Supabase: use the pooler, and bound the pool
+
+Two traps, both of which cost a working deployment:
+
+**The direct host is IPv6-only.** `db.<ref>.supabase.co` has no A record.
+A network without IPv6 can never reach it. Use the session pooler instead:
+
+```
+postgresql://postgres.<ref>:<password>@aws-1-<region>.pooler.supabase.com:5432/postgres
+```
+
+Session mode (port 5432), not transaction mode (6543): `prisma migrate`
+needs session state and advisory locks that PgBouncer's transaction mode
+does not provide.
+
+**The pooler allows 15 clients for the whole project.** The web app and each
+worker open their own pool, so an unbounded pool in any one of them starves
+the rest with `EMAXCONNSESSION`. `DATABASE_POOL_MAX` defaults to 5, which
+leaves room for three processes.
+
+## Workers run separately from the web process
+
+`npm run worker` starts ingestion, expiry, discovery, intelligence and
+link-check consumers. It is a long-running process and does not belong in
+the Next.js server — deploy it as its own service (a container, a Railway
+or Fly process, a VM) with the same environment.
+
+Serverless hosts cannot run it: the workers are long-lived and BullMQ holds
+an open Redis connection. A deployment without a worker still serves
+everything already in the database; it simply stops discovering new
+listings.
+
+## Migrations
+
+```bash
+npx prisma migrate deploy
+```
+
+Run before the first boot against a new database, and after any deploy that
+adds a migration. **Restart `next dev` afterwards** — Better Auth caches its
+schema check at startup, so a dev server left running across a migration
+keeps reporting tables that now exist as missing, and fails every request.
