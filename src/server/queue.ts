@@ -34,6 +34,19 @@ export const QUEUE_NAMES = {
   discovery: "discovery",
   /** Extract structured intelligence from ingested listings. */
   intelligence: "intelligence",
+  /**
+   * Find listings that still need extraction and queue them.
+   *
+   * Its own queue rather than a variant job on `intelligence`, for one
+   * concrete reason: a worker only receives jobs from queues it has
+   * subscribed to. When the sweep shared the intelligence queue, a worker
+   * process still running the previous release picked a sweep job up,
+   * tried to read `opportunityIds` from it, and failed with "ids is not
+   * iterable" — observed, not hypothetical. Separate queues make a
+   * rolling restart safe: an old worker cannot consume a queue it does
+   * not know exists.
+   */
+  extractionSweep: "extraction-sweep",
   /** Move past-deadline listings to EXPIRED. */
   expiry: "expiry",
   /**
@@ -68,6 +81,10 @@ export interface JobPayloads {
     force?: boolean;
     rulesOnly?: boolean;
   };
+  [QUEUE_NAMES.extractionSweep]: {
+    batchSize?: number;
+    maxBatches?: number;
+  };
   [QUEUE_NAMES.expiry]: Record<string, never>;
   [QUEUE_NAMES.linkCheck]: {
     /** Specific listings, or omit to take the oldest unchecked batch. */
@@ -80,11 +97,52 @@ export interface JobPayloads {
 
 let connection: IORedis | null = null;
 
+/**
+ * Retry policy for every scheduled job.
+ *
+ * Scheduled jobs used to carry no `attempts` at all, so they inherited
+ * BullMQ's default of one. A source whose API returned a single 503 was
+ * simply skipped until its next interval — for a daily source, a one-second
+ * blip cost a day of listings, and nothing in the logs said so.
+ */
+export const RETRY_POLICY = {
+  attempts: Number(process.env.QUEUE_ATTEMPTS ?? 3),
+  backoff: {
+    type: "exponential" as const,
+    delay: Number(process.env.QUEUE_BACKOFF_MS ?? 30_000),
+  },
+};
+
 export function getRedis(): IORedis | null {
   if (!process.env.REDIS_URL) return null;
-  connection ??= new IORedis(process.env.REDIS_URL, {
+  if (connection) return connection;
+
+  const client = new IORedis(process.env.REDIS_URL, {
+    // Required by BullMQ: a blocking command must not be aborted by a
+    // retry ceiling, or a worker waiting on a job looks like a failure.
     maxRetriesPerRequest: null,
+    enableOfflineQueue: true,
   });
+
+  /**
+   * A connection error must be logged, not swallowed.
+   *
+   * ioredis reconnects on its own, and without a listener it does so in
+   * silence — the worker looks alive and healthy while processing nothing.
+   * An unhandled 'error' event on the client would also crash the process
+   * on some paths, so this listener is load-bearing as well as diagnostic.
+   */
+  client.on("error", (error: Error) => {
+    console.error(`[redis] ${error.message}`);
+  });
+  client.on("reconnecting", () => {
+    console.warn("[redis] connection lost, reconnecting...");
+  });
+  client.on("ready", () => {
+    console.log("[redis] connected");
+  });
+
+  connection = client;
   return connection;
 }
 
@@ -167,7 +225,7 @@ export async function scheduleAllSources(): Promise<{
       {
         name: QUEUE_NAMES.ingestion,
         data: { sourceId: meta.id },
-        opts: { removeOnComplete: 50, removeOnFail: 200 },
+        opts: { removeOnComplete: 50, removeOnFail: 200, ...RETRY_POLICY },
       },
     );
     scheduled.push(meta.id);
@@ -203,12 +261,167 @@ export async function scheduleAllSources(): Promise<{
       {
         name: QUEUE_NAMES.linkCheck,
         data: { limit: 200 },
-        opts: { removeOnComplete: 24, removeOnFail: 50 },
+        opts: { removeOnComplete: 24, removeOnFail: 50, ...RETRY_POLICY },
+      },
+    );
+  }
+
+  /**
+   * Extraction sweep.
+   *
+   * The queue had no scheduled producer for extraction. Ingestion queues
+   * its own output now, but that only covers listings arriving from here
+   * on; this is what drains the backlog that accumulated while nothing was
+   * queueing at all, and what recovers batches lost to a crash.
+   *
+   * Every 10 minutes, with its own backpressure, so it is cheap to run
+   * often and harmless when there is nothing to do.
+   */
+  const sweepQueue = getQueue(QUEUE_NAMES.extractionSweep);
+  if (sweepQueue) {
+    await sweepQueue.upsertJobScheduler(
+      "extraction-sweep",
+      { every: Number(process.env.EXTRACTION_SWEEP_MS ?? 10 * 60_000) },
+      {
+        name: QUEUE_NAMES.extractionSweep,
+        data: {},
+        // Deliberately one attempt: the next sweep is minutes away and
+        // reads live state, so retrying a stale scan buys nothing.
+        opts: { removeOnComplete: 10, removeOnFail: 50, attempts: 1 },
       },
     );
   }
 
   return { scheduled, skipped };
+}
+
+/* -------------------------------------------------------------------------- */
+/*                            Worker defaults                                 */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Stall detection, tuned for jobs that are legitimately slow.
+ *
+ * BullMQ considers a job stalled when its lock is not renewed within
+ * `lockDuration` (default 30s). Renewal is a timer, so anything that
+ * occupies the event loop for longer than that gets its job handed to
+ * another worker *while the first is still running it* — the same sync
+ * executing twice, which is how duplicate listings and doubled API usage
+ * appear with nothing in the logs to explain them.
+ *
+ * A board sync and an extraction batch both routinely exceed 30 seconds,
+ * so the lock is widened to five minutes. The cost is symmetrical: after a
+ * hard crash, the dead worker's job is only reclaimed once the lock
+ * expires. Five minutes of delay is a much better failure than silent
+ * concurrent execution.
+ *
+ * `maxStalledCount` of 2 then allows a job to be reclaimed twice before
+ * being failed outright, so one unlucky restart does not discard work.
+ */
+export const WORKER_TUNING = {
+  lockDuration: Number(process.env.WORKER_LOCK_MS ?? 5 * 60_000),
+  stalledInterval: Number(process.env.WORKER_STALLED_INTERVAL_MS ?? 30_000),
+  maxStalledCount: Number(process.env.WORKER_MAX_STALLED ?? 2),
+};
+
+/* -------------------------------------------------------------------------- */
+/*                              Queue health                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface QueueHealth {
+  name: QueueName;
+  waiting: number;
+  active: number;
+  delayed: number;
+  failed: number;
+  completed: number;
+  paused: boolean;
+  /** Schedulers registered on this queue, with their interval. */
+  schedulers: { key: string; everyMs: number | null; next: string | null }[];
+}
+
+/**
+ * Live counts per queue.
+ *
+ * Without this, "is the worker keeping up?" had no answer short of opening
+ * Redis by hand. A backlog is invisible precisely when it matters most.
+ */
+export async function getQueueHealth(): Promise<QueueHealth[] | null> {
+  if (!isQueueEnabled()) return null;
+
+  const names = Object.values(QUEUE_NAMES) as QueueName[];
+  const out: QueueHealth[] = [];
+
+  for (const name of names) {
+    const queue = getQueue(name);
+    if (!queue) continue;
+
+    const [counts, paused, schedulers] = await Promise.all([
+      queue.getJobCounts("waiting", "active", "delayed", "failed", "completed"),
+      queue.isPaused(),
+      queue.getJobSchedulers(0, 50, true),
+    ]);
+
+    out.push({
+      name,
+      waiting: counts.waiting ?? 0,
+      active: counts.active ?? 0,
+      delayed: counts.delayed ?? 0,
+      failed: counts.failed ?? 0,
+      completed: counts.completed ?? 0,
+      paused,
+      schedulers: schedulers.map((s) => ({
+        key: s.key,
+        everyMs: s.every ? Number(s.every) : null,
+        next: s.next ? new Date(Number(s.next)).toISOString() : null,
+      })),
+    });
+  }
+
+  return out;
+}
+
+export interface FailedJobSummary {
+  queue: QueueName;
+  id: string;
+  name: string;
+  reason: string;
+  attemptsMade: number;
+  failedAt: string | null;
+}
+
+/**
+ * The most recent permanently-failed jobs, across every queue.
+ *
+ * A job that has exhausted its attempts is invisible otherwise: it leaves
+ * the queue, nothing in the product changes, and the only trace is a log
+ * line in a process nobody is watching.
+ */
+export async function getFailedJobs(limit = 20): Promise<FailedJobSummary[]> {
+  if (!isQueueEnabled()) return [];
+
+  const out: FailedJobSummary[] = [];
+
+  for (const name of Object.values(QUEUE_NAMES) as QueueName[]) {
+    const queue = getQueue(name);
+    if (!queue) continue;
+
+    const failed = await queue.getFailed(0, limit - 1);
+    for (const job of failed) {
+      out.push({
+        queue: name,
+        id: String(job.id),
+        name: job.name,
+        reason: job.failedReason ?? "unknown",
+        attemptsMade: job.attemptsMade,
+        failedAt: job.finishedOn ? new Date(job.finishedOn).toISOString() : null,
+      });
+    }
+  }
+
+  return out
+    .sort((a, b) => (b.failedAt ?? "").localeCompare(a.failedAt ?? ""))
+    .slice(0, limit);
 }
 
 export async function closeQueues(): Promise<void> {

@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { SOURCE_CATALOG } from "@/lib/sources/catalog";
 import { EXTRACTION_VERSION } from "@/server/intelligence/extract";
 import { getPrisma } from "@/server/db";
+import { getFailedJobs, getQueueHealth, isQueueEnabled } from "@/server/queue";
 
 export const dynamic = "force-dynamic";
 
@@ -142,10 +143,49 @@ export async function GET() {
 
   const inFlight = await db.syncRun.count({ where: { status: "RUNNING" } });
 
+  /**
+   * Runs that are still RUNNING well past any plausible duration.
+   *
+   * Distinct from `runsInFlight`: a run in flight is normal, a run in
+   * flight for two hours means the process holding it is gone. Reported
+   * separately because the two have opposite meanings for an operator.
+   */
+  const staleCutoff = new Date(Date.now() - 60 * 60 * 1000);
+  const staleRuns = await db.syncRun.count({
+    where: { status: "RUNNING", startedAt: { lt: staleCutoff } },
+  });
+
+  /**
+   * Queue state.
+   *
+   * Null when REDIS_URL is unset, which is a real and supported mode —
+   * ingestion runs fine from the CLI without a queue — so an absent queue
+   * is reported as absent rather than as a failure.
+   */
+  let queues: Awaited<ReturnType<typeof getQueueHealth>> = null;
+  let failedJobs: Awaited<ReturnType<typeof getFailedJobs>> = [];
+  let queueError: string | null = null;
+
+  try {
+    queues = await getQueueHealth();
+    failedJobs = await getFailedJobs(20);
+  } catch (error) {
+    // Redis being down must not take the health endpoint down with it —
+    // that is precisely when an operator needs to read this page.
+    queueError = error instanceof Error ? error.message : String(error);
+  }
+
   return NextResponse.json({
     generatedAt: new Date().toISOString(),
     extractionVersion: EXTRACTION_VERSION,
+    queues: {
+      enabled: isQueueEnabled(),
+      error: queueError,
+      depths: queues,
+      recentFailures: failedJobs,
+    },
     summary: {
+      staleRuns,
       registered: report.length,
       implemented: report.filter((s) => s.implemented).length,
       withBoards: report.filter((s) => s.boardsRegistered > 0).length,

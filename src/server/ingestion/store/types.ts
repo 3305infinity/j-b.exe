@@ -194,6 +194,18 @@ export interface IngestionStore {
 
   /* --- runs --- */
   startSyncRun(sourceId: string, now: string): Promise<SyncRunRecord>;
+  /**
+   * Closes out every run left RUNNING past the abandonment window, across
+   * all sources. Returns how many were reaped.
+   *
+   * `startSyncRun` already reaps, but only for the source that is starting
+   * — a source whose worker died and never ran again keeps its RUNNING row
+   * indefinitely, and with it an unanswerable "when did this last sync?".
+   * This is the sweep that does not depend on the source recovering.
+   *
+   * Optional: the in-memory store has no durable runs to strand.
+   */
+  reapAbandonedRuns?(now: string): Promise<number>;
   finishSyncRun(
     runId: string,
     patch: Partial<SyncRunRecord> & { status: SyncStatus },

@@ -5,6 +5,19 @@
  *
  * Requires REDIS_URL. Without it the ingestion engine still works — use
  * `npm run ingest` to run a sync directly.
+ *
+ * ## Supervision
+ *
+ * This process is designed to be *restarted*, not to survive everything.
+ * It exits non-zero on any fault it cannot reason about, and an external
+ * supervisor — systemd, Docker's restart policy, the platform's own
+ * process manager — brings it back. See docs/WORKERS.md.
+ *
+ * That is deliberate. An in-process "catch everything and carry on" loop
+ * keeps a process alive in an unknown state, which is worse than a clean
+ * restart: queues hold the work, and BullMQ hands any job that was in
+ * flight to the next worker once its lock expires. Crashing loses nothing
+ * and is the only way to be sure of the state afterwards.
  */
 import "dotenv/config";
 
@@ -13,9 +26,76 @@ import {
   startExpiryWorker,
   startIngestionWorker,
 } from "../src/server/workers/ingestion-worker";
-import { startIntelligenceWorker } from "../src/server/workers/intelligence-worker";
+import {
+  startExtractionSweepWorker,
+  startIntelligenceWorker,
+} from "../src/server/workers/intelligence-worker";
 import { startLinkCheckWorker } from "../src/server/workers/link-worker";
-import { closeQueues, isQueueEnabled, scheduleAllSources } from "../src/server/queue";
+import { createStore } from "../src/server/ingestion/store";
+import {
+  closeQueues,
+  getQueueHealth,
+  getRedis,
+  isQueueEnabled,
+  scheduleAllSources,
+} from "../src/server/queue";
+
+/** How long a graceful shutdown may take before it is forced. */
+const SHUTDOWN_TIMEOUT_MS = Number(process.env.WORKER_SHUTDOWN_MS ?? 30_000);
+
+/** How often to log queue depth. */
+const HEARTBEAT_MS = Number(process.env.WORKER_HEARTBEAT_MS ?? 5 * 60_000);
+
+/** How often to sweep for runs stuck in RUNNING. */
+const REAP_INTERVAL_MS = Number(process.env.WORKER_REAP_MS ?? 30 * 60_000);
+
+async function reapStaleRuns(): Promise<void> {
+  try {
+    const store = await createStore();
+    if (!store.reapAbandonedRuns) return;
+    const reaped = await store.reapAbandonedRuns(new Date().toISOString());
+    if (reaped > 0) {
+      console.warn(
+        `[reaper] closed ${reaped} run(s) left RUNNING by a stopped process`,
+      );
+    }
+  } catch (error) {
+    // Never fatal: the reaper is housekeeping, and failing it must not
+    // stop a worker that is otherwise processing jobs correctly.
+    console.error(
+      "[reaper] failed:",
+      error instanceof Error ? error.message : error,
+    );
+  }
+}
+
+async function heartbeat(): Promise<void> {
+  try {
+    const health = await getQueueHealth();
+    if (!health) return;
+    const busy = health.filter(
+      (q) => q.waiting + q.active + q.delayed + q.failed > 0,
+    );
+    if (busy.length === 0) {
+      console.log("[heartbeat] all queues idle");
+      return;
+    }
+    console.log(
+      "[heartbeat] " +
+        busy
+          .map(
+            (q) =>
+              `${q.name}: ${q.waiting}w/${q.active}a/${q.delayed}d/${q.failed}f`,
+          )
+          .join("  "),
+    );
+  } catch (error) {
+    console.error(
+      "[heartbeat] failed:",
+      error instanceof Error ? error.message : error,
+    );
+  }
+}
 
 async function main() {
   if (!isQueueEnabled()) {
@@ -26,6 +106,29 @@ async function main() {
     );
     process.exit(1);
   }
+
+  /**
+   * Fail fast if Redis is not actually reachable.
+   *
+   * ioredis queues commands offline and retries forever, so without this
+   * check the process starts, prints "running", and waits in silence
+   * against an address that will never answer. Better to exit and let the
+   * supervisor retry with a visible, counted restart.
+   */
+  const redis = getRedis();
+  if (!redis) process.exit(1);
+  try {
+    await redis.ping();
+  } catch (error) {
+    console.error(
+      "Redis is configured but unreachable:",
+      error instanceof Error ? error.message : error,
+    );
+    process.exit(1);
+  }
+
+  // Anything left RUNNING by the process this one is replacing.
+  await reapStaleRuns();
 
   const { scheduled, skipped } = await scheduleAllSources();
   console.log(`Scheduled: ${scheduled.join(", ") || "none"}`);
@@ -39,21 +142,84 @@ async function main() {
     // newly ingested listing, every reprocess — sits in Redis forever and
     // the catalog silently never gains intelligence.
     startIntelligenceWorker(),
+    // The producer for the queue above. Without it, extraction only ever
+    // processes what ingestion happens to hand it, and a backlog that has
+    // already accumulated is never looked at again.
+    startExtractionSweepWorker(),
     // Application links go stale silently; nothing else notices.
     startLinkCheckWorker(),
   ].filter((w) => w !== null);
 
   console.log(`\n${workers.length} worker(s) running. Ctrl+C to stop.`);
 
-  const shutdown = async () => {
-    console.log("\nShutting down...");
-    await Promise.all(workers.map((w) => w!.close()));
-    await closeQueues();
-    process.exit(0);
+  const timers = [
+    setInterval(() => void heartbeat(), HEARTBEAT_MS),
+    setInterval(() => void reapStaleRuns(), REAP_INTERVAL_MS),
+  ];
+
+  let shuttingDown = false;
+
+  const shutdown = async (signal: string, code = 0) => {
+    // A second Ctrl+C means "stop waiting", not "shut down twice".
+    if (shuttingDown) {
+      console.warn(`\n${signal} again — exiting immediately.`);
+      process.exit(code || 1);
+    }
+    shuttingDown = true;
+    console.log(`\n${signal} received, finishing active jobs...`);
+
+    for (const timer of timers) clearInterval(timer);
+
+    /**
+     * Bounded graceful shutdown.
+     *
+     * `worker.close()` waits for jobs that are still running. That is what
+     * we want, but it is unbounded: a job blocked on a slow HTTP call
+     * would hold the process open until the platform SIGKILLs it, which
+     * is exactly the ungraceful stop this is meant to avoid. So the wait
+     * is capped and then forced. Anything still in flight keeps its lock
+     * and is reclaimed by the next worker when that lock expires.
+     */
+    const forced = new Promise<"timeout">((resolve) =>
+      setTimeout(() => resolve("timeout"), SHUTDOWN_TIMEOUT_MS).unref(),
+    );
+
+    const closed = Promise.all(workers.map((w) => w!.close()))
+      .then(() => closeQueues())
+      .then(() => "closed" as const);
+
+    const outcome = await Promise.race([closed, forced]);
+    if (outcome === "timeout") {
+      console.warn(
+        `Shutdown exceeded ${SHUTDOWN_TIMEOUT_MS}ms — forcing exit. ` +
+          "In-flight jobs will be reclaimed when their locks expire.",
+      );
+      process.exit(code || 1);
+    }
+
+    console.log("Shutdown complete.");
+    process.exit(code);
   };
 
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+  /**
+   * Faults the workers' own error handlers did not catch.
+   *
+   * Exit non-zero so the supervisor restarts rather than leaving a live
+   * process in an unknown state. A rejected promise here is a bug, and a
+   * bug that keeps running silently is the expensive kind.
+   */
+  process.on("unhandledRejection", (reason) => {
+    console.error("Unhandled rejection:", reason);
+    void shutdown("unhandledRejection", 1);
+  });
+
+  process.on("uncaughtException", (error) => {
+    console.error("Uncaught exception:", error);
+    void shutdown("uncaughtException", 1);
+  });
 }
 
 main().catch((error) => {

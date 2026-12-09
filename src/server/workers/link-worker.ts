@@ -3,7 +3,12 @@ import "server-only";
 import { Worker } from "bullmq";
 
 import { checkLinkBatch, pendingLinkCount } from "@/server/links/checker";
-import { QUEUE_NAMES, QUEUE_PREFIX, getRedis } from "@/server/queue";
+import {
+  QUEUE_NAMES,
+  QUEUE_PREFIX,
+  WORKER_TUNING,
+  getRedis,
+} from "@/server/queue";
 
 /**
  * Verifies application links off the request path.
@@ -32,6 +37,6 @@ export function startLinkCheckWorker(): Worker | null {
 
       return summary;
     },
-    { connection, concurrency: 1, prefix: QUEUE_PREFIX },
+    { connection, concurrency: 1, prefix: QUEUE_PREFIX, ...WORKER_TUNING },
   );
 }

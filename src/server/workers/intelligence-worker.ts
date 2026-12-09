@@ -3,10 +3,12 @@ import "server-only";
 import { Worker, type Job } from "bullmq";
 
 import { EXTRACTION_VERSION } from "@/server/intelligence/extract";
+import { sweepExtraction } from "@/server/pipeline/extraction-sweep";
 import { extractByIds } from "@/server/pipeline/orchestrator";
 import {
   QUEUE_NAMES,
   QUEUE_PREFIX,
+  WORKER_TUNING,
   getRedis,
   type JobPayloads,
 } from "@/server/queue";
@@ -51,10 +53,16 @@ export function startIntelligenceWorker(): Worker | null {
         extractionVersion: EXTRACTION_VERSION,
       };
     },
-    { connection, concurrency: CONCURRENCY, prefix: QUEUE_PREFIX },
+    {
+      connection,
+      concurrency: CONCURRENCY,
+      prefix: QUEUE_PREFIX,
+      ...WORKER_TUNING,
+    },
   );
 
   worker.on("completed", (job, result) => {
+    if (!result) return;
     console.log(
       `[intelligence] ${result.requested} requested: ` +
         `${result.extracted} extracted, ${result.skipped} unchanged, ` +
@@ -62,8 +70,73 @@ export function startIntelligenceWorker(): Worker | null {
     );
   });
 
+  worker.on("failed", (job, error) => {
+    console.error(
+      `[intelligence] job ${job?.id ?? "?"} failed ` +
+        `(attempt ${job?.attemptsMade ?? 0}):`,
+      error.message,
+    );
+  });
+
+  // A stalled job was reclaimed from a worker that stopped renewing its
+  // lock — a crash, or a blocked event loop. Worth a line either way.
+  worker.on("stalled", (jobId) => {
+    console.warn(`[intelligence] job ${jobId} stalled and was requeued`);
+  });
+
+  worker.on("error", (error) => {
+    console.error("[intelligence] worker error:", error.message);
+  });
+
+  return worker;
+}
+
+/**
+ * Queues the extraction backlog.
+ *
+ * Runs in the same process as the extraction worker, but on its own queue
+ * so that a worker from a previous release cannot pick up a job shape it
+ * does not understand — see the note on QUEUE_NAMES.extractionSweep.
+ *
+ * Concurrency 1: two concurrent sweeps would scan the same catalog rows
+ * and select the same listings. The deterministic job ids would stop that
+ * becoming duplicate extraction, but the scans themselves are pure waste.
+ */
+export function startExtractionSweepWorker(): Worker | null {
+  const connection = getRedis();
+  if (!connection) return null;
+
+  const worker = new Worker(
+    QUEUE_NAMES.extractionSweep,
+    async (job: Job<JobPayloads[typeof QUEUE_NAMES.extractionSweep]>) => {
+      const result = await sweepExtraction({
+        batchSize: job.data?.batchSize,
+        maxBatches: job.data?.maxBatches,
+      });
+
+      console.log(
+        result.skippedReason
+          ? `[sweep] ${result.skippedReason}`
+          : `[sweep] ${result.pending} pending — queued ${result.queued} ` +
+            `listing(s) in ${result.batches} batch(es)`,
+      );
+
+      return result;
+    },
+    {
+      connection,
+      concurrency: 1,
+      prefix: QUEUE_PREFIX,
+      ...WORKER_TUNING,
+    },
+  );
+
   worker.on("failed", (_job, error) => {
-    console.error("[intelligence] batch failed:", error.message);
+    console.error("[sweep] failed:", error.message);
+  });
+
+  worker.on("error", (error) => {
+    console.error("[sweep] worker error:", error.message);
   });
 
   return worker;

@@ -17,8 +17,13 @@ import {
   isRedditConfigured,
 } from "@/server/ingestion/discovery/reddit";
 import {
+  sweepExtraction,
+  type SweepResult,
+} from "@/server/pipeline/extraction-sweep";
+import {
   QUEUE_NAMES,
   QUEUE_PREFIX,
+  WORKER_TUNING,
   getRedis,
   type JobPayloads,
 } from "@/server/queue";
@@ -55,18 +60,55 @@ export function startIngestionWorker(): Worker | null {
         limitPerBoard,
       });
 
+      /**
+       * Hand the new listings to extraction.
+       *
+       * This worker called `runSync` and stopped. `runSync` persists
+       * listings and nothing more, so every listing it created sat
+       * unextracted — the queue was empty not because the worker was
+       * down but because nobody ever filled it.
+       *
+       * The sweep is reused rather than enqueuing `result`'s ids directly,
+       * because it reads what *currently* needs extraction: the rows just
+       * created, plus anything still outstanding from an earlier run.
+       * Failing here must not fail the sync — the listings are already
+       * persisted and applyable, and the scheduled sweep will catch them.
+       */
+      let extraction: SweepResult | { error: string };
+      try {
+        extraction = await sweepExtraction();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`[ingestion] could not queue extraction: ${message}`);
+        extraction = { error: message };
+      }
+
       // Surfacing the counts in the job return value makes BullMQ's own UI
       // useful without a separate dashboard query.
-      return result;
+      return { ...result, extraction };
     },
-    { connection, concurrency: CONCURRENCY, prefix: QUEUE_PREFIX },
+    {
+      connection,
+      concurrency: CONCURRENCY,
+      prefix: QUEUE_PREFIX,
+      ...WORKER_TUNING,
+    },
   );
 
   worker.on("failed", (job, error) => {
     console.error(
-      `[ingestion] ${job?.data?.sourceId ?? "unknown"} failed:`,
+      `[ingestion] ${job?.data?.sourceId ?? "unknown"} failed ` +
+        `(attempt ${job?.attemptsMade ?? 0} of ${job?.opts?.attempts ?? 1}):`,
       error.message,
     );
+  });
+
+  worker.on("stalled", (jobId) => {
+    console.warn(`[ingestion] job ${jobId} stalled and was requeued`);
+  });
+
+  worker.on("error", (error) => {
+    console.error("[ingestion] worker error:", error.message);
   });
 
   worker.on("completed", (job, result) => {
@@ -90,7 +132,7 @@ export function startExpiryWorker(): Worker | null {
       console.log(`[expiry] moved ${expired} listing(s) to EXPIRED`);
       return { expired };
     },
-    { connection, concurrency: 1, prefix: QUEUE_PREFIX },
+    { connection, concurrency: 1, prefix: QUEUE_PREFIX, ...WORKER_TUNING },
   );
 }
 
@@ -172,7 +214,7 @@ export function startDiscoveryWorker(): Worker | null {
 
       return { found: leads.length, recorded, warnings };
     },
-    { connection, concurrency: 1, prefix: QUEUE_PREFIX },
+    { connection, concurrency: 1, prefix: QUEUE_PREFIX, ...WORKER_TUNING },
   );
 }
 

@@ -501,6 +501,31 @@ export class PrismaIngestionStore implements IngestionStore {
    */
   private static readonly ABANDONED_RUN_MS = 60 * 60 * 1000;
 
+  /**
+   * The same reaping as `startSyncRun`, but for every source at once.
+   *
+   * Called at worker boot and on a timer, so a source that crashed and was
+   * then disabled — or simply has a long interval — does not keep a
+   * permanently RUNNING row that hides its real last-success time.
+   */
+  async reapAbandonedRuns(now: string): Promise<number> {
+    const cutoff = new Date(
+      Date.parse(now) - PrismaIngestionStore.ABANDONED_RUN_MS,
+    );
+
+    const { count } = await this.db.syncRun.updateMany({
+      where: { status: "RUNNING", startedAt: { lt: cutoff } },
+      data: {
+        status: "FAILED",
+        finishedAt: new Date(now),
+        error:
+          "Run did not finish — the process stopped before reporting a result. Marked failed by the stale-run sweep.",
+      },
+    });
+
+    return count;
+  }
+
   async startSyncRun(sourceId: string, now: string): Promise<SyncRunRecord> {
     /**
      * Close out runs that died without finishing.
