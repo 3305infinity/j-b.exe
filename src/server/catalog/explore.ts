@@ -4,7 +4,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { getPrisma } from "@/server/db";
 import { PrismaCatalogRepository } from "@/server/catalog/prisma-catalog";
-import type { CatalogJob, CatalogPage } from "@/server/catalog/types";
+import type { CatalogPage } from "@/server/catalog/types";
 import { LOCATION_SCOPES } from "@/lib/explore-filters";
 import type { ExploreFilters } from "@/server/catalog/query";
 import { searchIds } from "@/server/catalog/search";
@@ -117,12 +117,8 @@ export async function searchExplore(
     const surviving = new Set(allIds.map((r) => r.id));
     const ordered = matches.ids.filter((id) => surviving.has(id));
     const pageIds = ordered.slice(offset, offset + limit);
-
-    const items: CatalogJob[] = [];
-    for (const id of pageIds) {
-      const job = await catalog.getById(id);
-      if (job) items.push(job);
-    }
+    // Loaded in one go, in rank order — see `getManyByIds`.
+    const items = await catalog.getManyByIds(pageIds);
 
     return {
       items,
@@ -169,12 +165,8 @@ export async function searchExplore(
     }
 
     const pageIds = interleaved.slice(offset, offset + limit);
-
-    const items: CatalogJob[] = [];
-    for (const id of pageIds) {
-      const job = await catalog.getById(id);
-      if (job) items.push(job);
-    }
+    // One load for the page, keeping the interleaved order.
+    const items = await catalog.getManyByIds(pageIds);
 
     return {
       items,
@@ -196,11 +188,7 @@ export async function searchExplore(
     db.opportunity.count({ where }),
   ]);
 
-  const items: CatalogJob[] = [];
-  for (const row of rows) {
-    const job = await catalog.getById(row.id);
-    if (job) items.push(job);
-  }
+  const items = await catalog.getManyByIds(rows.map((row) => row.id));
 
   return {
     items,

@@ -116,7 +116,8 @@ export function ExploreSections({ className }: { className?: string }) {
   if (!data) return null;
 
   const hasShelves = data.sections.length > 0;
-  if (!hasShelves && !data.recommendationPrompt) return null;
+  const hasEmpties = (data.emptyCategories?.length ?? 0) > 0;
+  if (!hasShelves && !hasEmpties && !data.recommendationPrompt) return null;
 
   return (
     <div className={cn("space-y-8", className)}>
@@ -154,6 +155,29 @@ export function ExploreSections({ className }: { className?: string }) {
           reasons={section.reasons}
         />
       ))}
+
+      {/*
+        The categories that came back empty, named.
+
+        Without this the page is ambiguous in exactly the wrong direction: a
+        missing "Scholarships" shelf looks like an editorial choice, when it
+        actually means no connector supplies scholarships yet. Saying so is
+        the difference between a gap and a gap we are hiding.
+      */}
+      {data.emptyCategories && data.emptyCategories.length > 0 && (
+        <p className="flex items-start gap-2 border-t border-line pt-5 text-[12.5px] leading-relaxed text-muted-2">
+          <Info className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            Nothing in the catalog yet for{" "}
+            <span className="text-muted">
+              {data.emptyCategories.map((c) => c.title).join(", ")}
+            </span>
+            . These categories are queried on every load — they are empty
+            because no connected source currently publishes them, not because
+            they are filtered out.
+          </span>
+        </p>
+      )}
     </div>
   );
 }

@@ -47,6 +47,40 @@ export class PrismaCatalogRepository implements CatalogRepository {
     return this.toCatalogJob(row, await this.intelligence.get(row.id));
   }
 
+  /**
+   * Many listings by id, in the order the ids were given.
+   *
+   * Two queries regardless of how many ids there are. The loop this
+   * replaces — `getById` per id — cost two sequential round trips each, so
+   * a page of eight was sixteen, and the Discover endpoint built ten such
+   * pages: 160 round trips to a pooler in another region, which is where
+   * its thirty-second response time came from.
+   *
+   * Order is restored from the input rather than left to the database,
+   * because the caller has usually already decided it — by rank, or by the
+   * company interleave — and a findMany would return rows in whatever
+   * order Postgres finds convenient. Ids that no longer resolve are
+   * dropped rather than left as holes.
+   */
+  async getManyByIds(ids: string[]): Promise<CatalogJob[]> {
+    if (ids.length === 0) return [];
+
+    const [rows, intel] = await Promise.all([
+      this.db.opportunity.findMany({
+        where: { id: { in: ids } },
+        include: INCLUDE,
+      }),
+      this.intelligence.getMany(ids),
+    ]);
+
+    const byId = new Map(rows.map((row) => [row.id, row]));
+
+    return ids.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [this.toCatalogJob(row, intel.get(id) ?? null)] : [];
+    });
+  }
+
   async getBySlug(slug: string): Promise<CatalogJob | null> {
     const row = await this.db.opportunity.findUnique({
       where: { slug },
@@ -131,16 +165,9 @@ export class PrismaCatalogRepository implements CatalogRepository {
     };
   }
 
+  /** One query for the whole page, not one per row. */
   private async intelligenceFor(ids: string[]) {
-    const map = new Map<string, Awaited<ReturnType<PrismaIntelligenceStore["get"]>>>();
-    if (ids.length === 0) return map;
-
-    // The intelligence store reconstructs evidence per row; fetching each is
-    // acceptable at page size (<=100) and keeps one code path for the join.
-    for (const id of ids) {
-      map.set(id, await this.intelligence.get(id));
-    }
-    return map;
+    return this.intelligence.getMany(ids);
   }
 
   async getSimilar(id: string, limit = 3): Promise<CatalogJob[]> {

@@ -114,6 +114,31 @@ export class PrismaIntelligenceStore implements IntelligenceStore {
     return row ? this.toDomain(row) : null;
   }
 
+  /**
+   * Intelligence for many listings in one query.
+   *
+   * The per-row `get` above is fine for a detail page and ruinous for a
+   * list: the Discover endpoint builds ten shelves of eight cards, and
+   * calling `get` for each one meant 80 sequential round trips to a pooler
+   * in another region. Listings with no intelligence row are simply absent
+   * from the map, which is what the callers already expect from `get`
+   * returning null.
+   */
+  async getMany(
+    opportunityIds: string[],
+  ): Promise<Map<string, JobIntelligence>> {
+    const map = new Map<string, JobIntelligence>();
+    if (opportunityIds.length === 0) return map;
+
+    const rows = await this.db.jobIntelligence.findMany({
+      where: { opportunityId: { in: opportunityIds } },
+      include: { fields: true, skills: { include: { skill: true } } },
+    });
+
+    for (const row of rows) map.set(row.opportunityId, this.toDomain(row));
+    return map;
+  }
+
   async list(
     query: IntelligenceQuery = {},
   ): Promise<{ items: JobIntelligence[]; total: number }> {

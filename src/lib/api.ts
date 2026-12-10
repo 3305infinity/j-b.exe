@@ -166,6 +166,13 @@ export interface SectionsResponse {
     /** Per-job explanations. Present on the recommended shelf only. */
     reasons?: Record<string, string[]>;
   }[];
+  /**
+   * Categories Discover queries for and that hold nothing right now.
+   *
+   * Named rather than silently omitted, so an absent shelf reads as
+   * "not covered yet" instead of leaving the reader to guess.
+   */
+  emptyCategories?: { id: string; title: string }[];
   /** Set when the user must fill something in before recommendations work. */
   recommendationPrompt: string | null;
   signedIn: boolean;
