@@ -43,6 +43,11 @@ const MAX_PENDING_BATCHES = Number(process.env.EXTRACTION_MAX_PENDING ?? 40);
 export interface SweepResult {
   /** Listings found still needing extraction (up to the scan ceiling). */
   pending: number;
+  /**
+   * True when the scan hit its ceiling, so `pending` is a floor on the
+   * real backlog rather than the backlog itself.
+   */
+  atScanCeiling: boolean;
   /** Listings actually queued in this pass. */
   queued: number;
   batches: number;
@@ -61,6 +66,7 @@ export async function sweepExtraction(options?: {
   if (!queue) {
     return {
       pending: 0,
+      atScanCeiling: false,
       queued: 0,
       batches: 0,
       skippedReason: "REDIS_URL is not set; extraction cannot be queued.",
@@ -79,6 +85,7 @@ export async function sweepExtraction(options?: {
   if (inFlight >= MAX_PENDING_BATCHES) {
     return {
       pending: 0,
+      atScanCeiling: false,
       queued: 0,
       batches: 0,
       skippedReason:
@@ -94,7 +101,13 @@ export async function sweepExtraction(options?: {
   );
 
   if (needing.length === 0) {
-    return { pending: 0, queued: 0, batches: 0, skippedReason: "Nothing is awaiting extraction." };
+    return {
+      pending: 0,
+      atScanCeiling: false,
+      queued: 0,
+      batches: 0,
+      skippedReason: "Nothing is awaiting extraction.",
+    };
   }
 
   const room = MAX_PENDING_BATCHES - inFlight;
@@ -130,5 +143,10 @@ export async function sweepExtraction(options?: {
     batches++;
   }
 
-  return { pending: needing.length, queued, batches };
+  return {
+    pending: needing.length,
+    atScanCeiling: needing.length >= batchSize * maxBatches,
+    queued,
+    batches,
+  };
 }

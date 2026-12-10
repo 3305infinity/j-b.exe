@@ -355,10 +355,29 @@ export class PrismaIngestionStore implements IngestionStore {
             gradBatches: job.gradBatches,
             degrees: job.degrees,
             branches: job.branches,
-            descriptionHtml: job.descriptionHtml,
-            descriptionText: job.descriptionText,
             applicationUrl: job.applicationUrl,
             contentHash: job.contentHash,
+            /**
+             * A description is only ever replaced by another description.
+             *
+             * Detail fetches are capped per run, so a listing beyond the
+             * cap comes back from the list endpoint with no description at
+             * all. Writing that straight through replaced text we had
+             * already fetched with null, and the catalog quietly lost
+             * descriptions it once had — found by extraction re-selecting
+             * listings whose stored hash was of real text while the column
+             * had become empty.
+             *
+             * This is the same rule the deadline below already follows: a
+             * source that happens not to publish a field on this pass has
+             * not told us the field is gone.
+             */
+            ...(job.descriptionText?.trim()
+              ? { descriptionText: job.descriptionText }
+              : {}),
+            ...(job.descriptionHtml?.trim()
+              ? { descriptionHtml: job.descriptionHtml }
+              : {}),
           }
         : {};
 

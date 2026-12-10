@@ -114,11 +114,17 @@ export function startExtractionSweepWorker(): Worker | null {
         maxBatches: job.data?.maxBatches,
       });
 
+      /**
+       * `pending` is what this scan found, which is capped. Saying
+       * "1000 pending" when the scan ceiling is 1000 and the real
+       * backlog is 6,500 would read as progress that is not there, so
+       * a capped result says so.
+       */
       console.log(
         result.skippedReason
           ? `[sweep] ${result.skippedReason}`
-          : `[sweep] ${result.pending} pending — queued ${result.queued} ` +
-            `listing(s) in ${result.batches} batch(es)`,
+          : `[sweep] found ${result.pending}${result.atScanCeiling ? "+ (scan ceiling)" : ""}` +
+            ` — queued ${result.queued} listing(s) in ${result.batches} batch(es)`,
       );
 
       return result;

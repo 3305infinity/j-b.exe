@@ -279,12 +279,50 @@ async function main() {
   section("Extraction jobs are queued automatically");
 
   const queue = new Queue("intelligence-test", { connection: redis, prefix: "jbfinder-test" });
-  await queue.drain(true);
+
+  /**
+   * Obliterate rather than drain.
+   *
+   * `drain` clears waiting and delayed jobs but leaves *active* ones. A
+   * previous run that was killed mid-job leaves exactly that: an active
+   * job whose lock nobody will renew. The next run's worker then inherits
+   * it, counts it as stalled past the limit, and fails with
+   * "job stalled more than allowable limit" — a failure inherited from
+   * the last run rather than caused by this one.
+   */
+  await queue.obliterate({ force: true }).catch(() => undefined);
 
   const needing = await catalog.findNeedingExtraction(EXTRACTION_VERSION, 100);
   check("catalog identifies jobs awaiting extraction", needing.length >= 2, String(needing.length));
 
-  await queue.add("extract", { opportunityIds: needing });
+  /**
+   * Enqueue this suite's own listings, not whatever the catalog returned.
+   *
+   * What this section tests is that a real worker drains a real queue
+   * against real Postgres. It is not a throughput benchmark, and it is
+   * not a test of other people's data. Handing it every outstanding
+   * listing made the runtime a function of the current backlog — one DB
+   * round trip per listing against a remote pooler — so the suite began
+   * timing out at 30s once the backlog grew, reporting a worker failure
+   * for what was only a large batch.
+   *
+   * Selecting by this suite's external ids makes the batch both small and
+   * deterministic: the listings the later assertions are about are the
+   * listings the worker is given.
+   */
+  const ownRows = await prisma.opportunity.findMany({
+    where: { sources: { some: { externalId: { in: TEST_EXTERNAL_IDS } } } },
+    select: { id: true },
+  });
+  const batch = ownRows.map((r) => r.id);
+
+  check(
+    "this suite's own listings are the ones queued",
+    batch.length >= 2,
+    `${batch.length} listings`,
+  );
+
+  await queue.add("extract", { opportunityIds: batch });
   const waiting = await queue.getWaitingCount();
   check("job enqueued to real Redis", waiting === 1, String(waiting));
 
@@ -459,10 +497,21 @@ async function main() {
     data: { extractionVersion: EXTRACTION_VERSION - 1 },
   });
 
-  const stale = await catalog.findNeedingExtraction(EXTRACTION_VERSION, 100);
+  /**
+   * The limit has to clear the real backlog, not a round number.
+   *
+   * This asked whether the test's listing was in the first 100 rows of a
+   * catalog-wide query. That holds on a near-empty database and stops
+   * holding the moment there is a backlog — with 5,700 listings awaiting
+   * extraction, the one row this assertion is about is truncated away and
+   * the failure reads as "version bumps are not detected", which is not
+   * what happened.
+   */
+  const stale = await catalog.findNeedingExtraction(EXTRACTION_VERSION, 50_000);
   check(
     "a stale extraction version is picked up for reprocessing",
     stale.includes(internJob.id),
+    `${stale.length} listings awaiting extraction`,
   );
 
   /* ====================================================================== */
@@ -774,6 +823,101 @@ async function main() {
     versions.length >= 2,
     `${versions.length} attempts: ${versions.map((v) => v.trigger).join(", ")}`,
   );
+
+  /* ====================================================================== */
+  section("Description preservation");
+
+  /**
+   * A re-sync that carries no description must not erase the one we have.
+   *
+   * Detail fetches are capped per run, so a listing past the cap comes back
+   * from the list endpoint with `descriptionText: null`. That used to be
+   * written straight through, and the catalog silently lost descriptions it
+   * had already fetched — found when extraction kept re-selecting listings
+   * whose stored hash was of real text while the column had gone empty.
+   *
+   * Only meaningful against Prisma: the in-memory store does not persist
+   * descriptions at all, so this cannot be checked with a test double.
+   */
+  {
+    const base = {
+      slug: "desc-keep-engineer-remote",
+      title: "Description Preservation Engineer",
+      companyName: "Inttest Desc Co",
+      companySlug: TEST_COMPANY_SLUGS[0],
+      companyMark: "ID",
+      type: "FULL_TIME" as const,
+      roleCategory: "ENGINEERING" as const,
+      location: "Remote",
+      city: null,
+      country: null,
+      mode: "REMOTE" as const,
+      salaryMin: null,
+      salaryMax: null,
+      salaryCurrency: null,
+      salaryPeriod: null,
+      salaryRaw: null,
+      skills: [],
+      deadline: null,
+      postedAt: null,
+      experienceLevel: "MID" as const,
+      gradBatches: [],
+      degrees: [],
+      branches: [],
+      applicationUrl: "https://example.com/jobs/9001",
+      externalId: TEST_EXTERNAL_IDS[0],
+      externalUrl: "https://example.com/jobs/9001",
+    };
+
+    const withText = await ingestionStore.upsertJob({
+      job: {
+        ...base,
+        descriptionHtml: "<p>The original description.</p>",
+        descriptionText: "The original description.",
+        contentHash: "hash-with-description",
+      },
+      sourceId: "greenhouse",
+      now: new Date().toISOString(),
+    });
+
+    // The same listing again, changed enough to trigger a content update,
+    // but with no description — exactly what a list-only fetch produces.
+    await ingestionStore.upsertJob({
+      job: {
+        ...base,
+        title: "Description Preservation Engineer II",
+        descriptionHtml: null,
+        descriptionText: null,
+        contentHash: "hash-without-description",
+      },
+      sourceId: "greenhouse",
+      mergeInto: withText.opportunityId,
+      now: new Date().toISOString(),
+    });
+
+    const after = await prisma.opportunity.findUnique({
+      where: { id: withText.opportunityId },
+      select: { title: true, descriptionText: true, descriptionHtml: true },
+    });
+
+    check(
+      "a re-sync with no description keeps the description already fetched",
+      after?.descriptionText === "The original description.",
+      `got ${JSON.stringify(after?.descriptionText)}`,
+    );
+    check(
+      "the same is true of the HTML description",
+      after?.descriptionHtml === "<p>The original description.</p>",
+      `got ${JSON.stringify(after?.descriptionHtml)}`,
+    );
+    // The rest of the update must still apply — this protects the
+    // description, it does not freeze the row.
+    check(
+      "other fields in that same re-sync are still updated",
+      after?.title === "Description Preservation Engineer II",
+      `got ${JSON.stringify(after?.title)}`,
+    );
+  }
 
   /* ====================================================================== */
   await cleanup();
