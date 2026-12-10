@@ -42,6 +42,17 @@ export function ExploreSection() {
   if (query.trim()) params.set("q", query.trim());
   if (kind) params.set("type", toDbEnum(kind));
 
+  /*
+   * The default view is India, because that is what this product is for
+   * and these six cards are most people's first look at the catalog.
+   *
+   * The scope is dropped the moment someone types, though. Quietly holding
+   * a country filter over a search would hide matches the person can see
+   * they asked for, which is a worse failure than an unhelpful default.
+   */
+  const indiaFirst = !query.trim();
+  if (indiaFirst) params.set("scope", "india");
+
   const { data, error, isLoading } = useSWR<JobsResponse>(
     `/api/opportunities?${params.toString()}`,
     fetcher,
@@ -64,8 +75,16 @@ export function ExploreSection() {
           <SectionHeading
             eyebrow="Explore"
             icon={Flame}
-            title="Recently added and closing soon"
-            description="Live from the catalog. Filter by category, sort by urgency, and save anything worth coming back to."
+            title={
+              indiaFirst
+                ? "Recently added in India"
+                : "Recently added and closing soon"
+            }
+            description={
+              indiaFirst
+                ? "Live from the catalog, India first. Search to look worldwide, or open Discover for remote roles that are open to applicants in India."
+                : "Live from the catalog, worldwide. Filter by category, sort by urgency, and save anything worth coming back to."
+            }
           />
 
           <div

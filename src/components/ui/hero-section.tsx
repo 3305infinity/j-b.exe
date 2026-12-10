@@ -25,10 +25,19 @@ const CARD_POSITIONS = [
 function FloatingCards() {
   const layerRef = React.useRef<HTMLDivElement>(null);
 
-  // Real listings only. An empty catalog means no cards, not invented ones —
-  // decorative "sample" jobs in a hero would be indistinguishable from stock.
+  /*
+   * Real listings only. An empty catalog means no cards, not invented ones —
+   * decorative "sample" jobs in a hero would be indistinguishable from stock.
+   *
+   * Scoped to India, because this is the first thing anyone sees and it is
+   * the clearest statement the product makes about what it is for. Unscoped,
+   * these four cards were four roles in China from a single employer: the
+   * catalog's newest listings, faithfully shown, and a completely wrong
+   * first impression. India has 700-odd open listings, so this always
+   * fills.
+   */
   const { data } = useSWR<JobsResponse>(
-    "/api/opportunities?limit=4&sort=recent",
+    "/api/opportunities?limit=4&sort=recent&scope=india",
     fetcher,
     { revalidateOnFocus: false },
   );
