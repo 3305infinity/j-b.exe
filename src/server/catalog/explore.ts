@@ -126,6 +126,7 @@ export async function searchExplore(
       limit,
       offset,
       hasMore: offset + items.length < total,
+      searchTruncated: matches?.truncated ?? false,
     };
   }
 
@@ -174,6 +175,9 @@ export async function searchExplore(
       limit,
       offset,
       hasMore: offset + items.length < total,
+      // This branch only runs when there was no search at all — `diversify`
+      // requires it — so there is nothing to have truncated.
+      searchTruncated: false,
     };
   }
 
@@ -196,6 +200,7 @@ export async function searchExplore(
     limit,
     offset,
     hasMore: offset + items.length < total,
+    searchTruncated: matches?.truncated ?? false,
   };
 }
 

@@ -31,6 +31,12 @@ export async function GET(request: Request) {
         offset: page.offset,
         total: page.total,
         hasMore: page.hasMore,
+        /*
+         * `total` is the best-ranked slice, not every match, when this is
+         * set. The UI has to say so — a capped number presented as a total
+         * tells the reader their search was exhaustive when it was not.
+         */
+        searchTruncated: page.searchTruncated ?? false,
       },
       items: page.items.map(toCard),
     };

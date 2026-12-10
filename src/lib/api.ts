@@ -213,7 +213,17 @@ export interface SectionsResponse {
 }
 
 export interface JobsResponse {
-  pagination: { limit: number; offset: number; total: number; hasMore: boolean };
+  pagination: {
+    limit: number;
+    offset: number;
+    total: number;
+    hasMore: boolean;
+    /**
+     * The free-text search hit its ranking ceiling, so `total` counts the
+     * best-ranked slice and not every match. The UI must say so.
+     */
+    searchTruncated?: boolean;
+  };
   items: JobCard[];
   facets?: Facets;
 }

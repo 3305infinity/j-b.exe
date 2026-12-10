@@ -138,6 +138,15 @@ export interface CatalogPage {
   limit: number;
   offset: number;
   hasMore: boolean;
+  /**
+   * The free-text search hit its id ceiling, so `total` is the size of the
+   * best-ranked slice rather than of every match in the catalog.
+   *
+   * Carried all the way to the UI deliberately. Without it the page says
+   * "1,000 opportunities" for a query that matches four thousand, which
+   * reads as a complete answer and is not one.
+   */
+  searchTruncated?: boolean;
 }
 
 export interface CatalogStats {

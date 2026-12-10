@@ -88,6 +88,8 @@ export function ExploreClient() {
   const items = data?.items ?? [];
   const total = data?.pagination.total ?? 0;
   const hasMore = data?.pagination.hasMore ?? false;
+  /** The search hit its ranking ceiling: `total` is a slice, not a total. */
+  const truncated = data?.pagination.searchTruncated ?? false;
 
   // Only on the very first load. A filter change keeps the previous list
   // visible and dimmed instead of flashing an empty page.
@@ -176,14 +178,40 @@ export function ExploreClient() {
                 "Searching…"
               ) : (
                 <>
-                  <span className="font-semibold text-foreground">{total}</span>{" "}
-                  {pluralize(total, "opportunity", "opportunities")}
+                  {/*
+                    When the full-text search hits its id ceiling, `total`
+                    is the size of the best-ranked slice and not of every
+                    match. Saying "1,000 opportunities" there would tell the
+                    reader their search was exhaustive when it was not, so
+                    the wording changes rather than the number.
+                  */}
+                  {truncated ? "The " : ""}
+                  <span className="font-semibold text-foreground">
+                    {total.toLocaleString("en-IN")}
+                  </span>{" "}
+                  {truncated
+                    ? "best matches"
+                    : pluralize(total, "opportunity", "opportunities")}
                   {activeCount > 0 && " matching your filters"}
                   {refreshing && (
                     <span className="ml-2 text-muted-2">updating…</span>
                   )}
                 </>
               )}
+            </p>
+          )}
+
+          {/*
+            Spelled out below the count rather than squeezed into it: the
+            reader needs to know both that there are more and what to do
+            about it.
+          */}
+          {!error && !showSkeleton && truncated && (
+            <p className="text-[12.5px] leading-relaxed text-muted-2">
+              This search matched more than we rank in one pass, so these are
+              the closest {total.toLocaleString("en-IN")} — not the whole
+              catalog. Add a filter, or use a more specific phrase, to narrow
+              it.
             </p>
           )}
 
