@@ -1,19 +1,44 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Instrument_Serif, JetBrains_Mono, Manrope } from "next/font/google";
 
 import { AppProviders } from "@/components/providers/app-providers";
 import { themeInitScript } from "@/hooks/use-theme";
 import { SITE } from "@/lib/site";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+/**
+ * Three faces, each doing one job.
+ *
+ * Geist was here before, and Geist is the problem: it is the default on
+ * every framework demo and AI-generated landing page, so a product wearing
+ * it reads as a template before anyone gets to the words. Nothing was
+ * wrong with it technically — it is just invisible in the worst way.
+ *
+ * Instrument Serif carries the headlines. A real display serif with a
+ * proper italic gives a page an opinion, and it is the single change that
+ * moves this furthest from the generic. Manrope does the interface work:
+ * a grotesque with slightly humanist curves, so dense job cards stay
+ * readable without feeling like a dashboard. JetBrains Mono is for the
+ * things that are literally data — counts, timestamps, source ids.
+ */
+const display = Instrument_Serif({
+  variable: "--font-display-face",
   subsets: ["latin"],
+  weight: "400",
+  style: ["normal", "italic"],
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const sans = Manrope({
+  variable: "--font-sans-face",
   subsets: ["latin"],
+  display: "swap",
+});
+
+const mono = JetBrains_Mono({
+  variable: "--font-mono-face",
+  subsets: ["latin"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -26,7 +51,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="en"
       // `dark` is the default; the init script below corrects it before paint.
-      className={`${geistSans.variable} ${geistMono.variable} dark h-full`}
+      className={`${sans.variable} ${display.variable} ${mono.variable} dark h-full`}
       suppressHydrationWarning
     >
       <head>

@@ -124,7 +124,7 @@ export function JobCard({ job }: { job: JobCardData }) {
   }
 
   return (
-    <article className="group relative rounded-2xl border border-line bg-surface p-4 transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-[0_20px_50px_-32px_var(--brand)] sm:p-5">
+    <article className="group relative rounded-xl border border-line bg-surface p-4 transition-colors duration-200 hover:border-line-strong hover:bg-foreground/[0.02] sm:p-5">
       <div className="flex gap-4">
         <OrgMark mark={job.companyMark} className="size-12 shrink-0 text-[14px]" />
 

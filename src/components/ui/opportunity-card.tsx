@@ -88,7 +88,13 @@ export function OpportunityCard({
     <article
       style={style}
       className={cn(
-        "group relative flex flex-col gap-4 rounded-2xl border border-line bg-surface p-5 transition-[transform,border-color,box-shadow] duration-300 hover:-translate-y-1 hover:border-line-strong hover:shadow-[0_24px_60px_-28px_var(--brand)]",
+        /*
+         * Flat. A card is a surface with an edge, not a light source —
+         * the purple bloom under every one of these was what made the
+         * page read as generated. Hover changes the border and nothing
+         * else, which is enough to say "this is clickable".
+         */
+        "group relative flex flex-col gap-4 rounded-xl border border-line bg-surface p-5 transition-colors duration-200 hover:border-line-strong hover:bg-foreground/[0.02]",
         className,
       )}
     >

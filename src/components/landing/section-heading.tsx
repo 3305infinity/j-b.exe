@@ -25,12 +25,26 @@ export function SectionHeading({
         className,
       )}
     >
-      <span className="inline-flex items-center gap-2 rounded-full border border-line bg-foreground/[0.04] px-3 py-1 text-[12px] font-medium uppercase tracking-[0.14em] text-muted-2">
-        {Icon && <Icon className="size-3.5 text-brand-sky" />}
+      {/*
+        A rule and a word, not a pill. The bordered capsule on every
+        heading was the single most template-looking thing on the page —
+        it is the shape every generated landing section wears.
+      */}
+      <span className="inline-flex items-center gap-2.5 text-[11.5px] font-semibold uppercase tracking-[0.18em] text-muted-2">
+        {Icon ? (
+          <Icon className="size-3.5 text-brand-sky" />
+        ) : (
+          <span aria-hidden="true" className="h-px w-6 bg-line-strong" />
+        )}
         {eyebrow}
       </span>
 
-      <h2 className="mt-4 text-[clamp(28px,3.4vw,40px)] font-bold leading-[1.12] tracking-[-0.025em] text-foreground">
+      {/*
+        The display serif. Weight stays at 400 — Instrument Serif has no
+        bold, and faking one with a synthetic weight is exactly the kind
+        of detail that makes type look machine-set.
+      */}
+      <h2 className="mt-3 font-display text-[clamp(32px,4vw,52px)] font-normal leading-[1.06] tracking-[-0.02em] text-foreground">
         {title}
       </h2>
 

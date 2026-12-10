@@ -149,20 +149,18 @@ export function HowItWorksSection() {
           {/* Detail panel */}
           <div
             key={step.id}
-            className="animate-pop relative overflow-hidden rounded-2xl border border-line bg-surface p-7 sm:p-9"
+            // The 90px purple blur that used to sit in the corner of this
+            // panel is gone. It lit nothing and said nothing; it was there
+            // because panels in generated designs always have one.
+            className="animate-pop relative rounded-xl border border-line bg-surface p-7 sm:p-9"
           >
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -right-20 -top-20 size-64 rounded-full bg-brand/20 blur-[90px]"
-            />
-
             <div className="relative">
-              <span className="inline-flex items-center gap-2 rounded-full border border-brand/35 bg-brand/15 px-3 py-1 text-[12px] font-medium text-brand-sky">
+              <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.16em] text-brand-sky">
                 <StepIcon className="size-3.5" />
                 {step.label}
               </span>
 
-              <h3 className="mt-5 max-w-[520px] text-[22px] font-bold leading-snug tracking-[-0.02em] text-foreground sm:text-[26px]">
+              <h3 className="mt-5 max-w-[560px] font-display text-[28px] font-normal leading-[1.1] tracking-[-0.015em] text-foreground sm:text-[34px]">
                 {step.title}
               </h3>
 

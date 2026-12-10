@@ -3,6 +3,8 @@
  *
  *   npm run ingest -- --source greenhouse --board vercel
  *   npm run ingest -- --source lever --board leverdemo --limit 20
+ *   npm run ingest -- --source greenhouse       # every board of one source
+ *   npm run ingest -- --registered              # every board actually registered
  *   npm run ingest -- --all                     # every seeded demo board
  *   npm run ingest -- --discover <careers-url>  # detect a company's ATS
  *   npm run ingest -- --list                    # registry + health
@@ -21,11 +23,24 @@ import { getConnector } from "../src/server/ingestion/registry";
 import { createStore } from "../src/server/ingestion/store";
 import type { IngestionStore } from "../src/server/ingestion/store/types";
 
+/** What the catalog holds now. Shared by every exit path. */
+async function printCatalog(store: IngestionStore) {
+  const counts = await store.countOpportunities();
+  console.log("\nCatalog after run:");
+  console.log(`  total listings   : ${counts.total}`);
+  console.log(`  by lifecycle     : ${JSON.stringify(counts.byLifecycle)}`);
+  console.log(`  by source refs   : ${JSON.stringify(counts.bySource)}`);
+  console.log(`  multi-source     : ${counts.multiSource}`);
+  return counts;
+}
+
 interface Args {
   source?: string;
   board?: string;
   limit?: number;
   all?: boolean;
+  /** Sync every enabled board of every enabled source. */
+  registered?: boolean;
   list?: boolean;
   discover?: string;
   expire?: boolean;
@@ -52,6 +67,9 @@ function parseArgs(argv: string[]): Args {
         break;
       case "--all":
         args.all = true;
+        break;
+      case "--registered":
+        args.registered = true;
         break;
       case "--list":
         args.list = true;
@@ -189,6 +207,66 @@ async function main() {
     return;
   }
 
+  /**
+   * `--source <id>` with no `--board` syncs every board registered against
+   * that source; `--registered` does the same for every source at once.
+   *
+   * Neither existed before, and the gap had consequences: the only ways to
+   * run ingestion from a terminal were one named board at a time, or
+   * `--all`, which is a hardcoded list of five demo boards and nothing
+   * else. So "sync what we actually have" was unreachable from the CLI,
+   * and the only thing exercising the real boards was the worker. When all
+   * 53 Greenhouse boards were disabled, nothing a person could easily run
+   * would have shown it.
+   */
+  if (args.registered || (args.source && !args.board)) {
+    const sourceIds = args.source
+      ? [args.source]
+      : (await store.listSources())
+          .filter((s) => s.enabled)
+          .map((s) => s.id);
+
+    let synced = 0;
+
+    for (const sourceId of sourceIds) {
+      const boards = await store.listBoards(sourceId);
+      const enabled = boards.filter((b) => b.enabled);
+
+      if (enabled.length === 0) {
+        // Said out loud, because a source with no boards otherwise
+        // reports SUCCESS while fetching nothing — the quietest failure
+        // in the pipeline. See `npm run boards`.
+        console.log(`\n${sourceId} ... NO ENABLED BOARDS — fetches nothing`);
+        continue;
+      }
+
+      process.stdout.write(`\n${sourceId} (${enabled.length} boards) ... `);
+
+      // No `boardIdentifiers`: the pipeline then walks every enabled board
+      // for the source, which is what the worker does.
+      const result = await runSync({
+        sourceId,
+        store,
+        limitPerBoard: args.limit,
+      });
+
+      synced++;
+      console.log(
+        `${result.status} — ${result.boardsSucceeded}/${result.boardsAttempted} boards, ` +
+          `fetched ${result.itemsFetched}, created ${result.itemsCreated}, ` +
+          `updated ${result.itemsUpdated}, closed ${result.itemsClosed} (${result.durationMs}ms)`,
+      );
+
+      for (const warning of result.warnings.slice(0, 5)) {
+        console.log(`    warn: ${warning}`);
+      }
+    }
+
+    console.log(`\n${synced} source(s) synced.\n`);
+    await printCatalog(store);
+    return;
+  }
+
   const targets = args.all
     ? DEMO_BOARDS
     : args.source && args.board
@@ -197,7 +275,7 @@ async function main() {
 
   if (targets.length === 0) {
     console.error(
-      "Specify --source <id> --board <identifier>, or --all, or --list, or --discover <url>.",
+      "Specify --source <id> [--board <identifier>], or --registered, or --all, or --list, or --discover <url>.",
     );
     process.exit(1);
   }
@@ -249,12 +327,7 @@ async function main() {
     if (result.error) console.log(`    error: ${result.error}`);
   }
 
-  const counts = await store.countOpportunities();
-  console.log("\nCatalog after run:");
-  console.log(`  total listings   : ${counts.total}`);
-  console.log(`  by lifecycle     : ${JSON.stringify(counts.byLifecycle)}`);
-  console.log(`  by source refs   : ${JSON.stringify(counts.bySource)}`);
-  console.log(`  multi-source     : ${counts.multiSource}`);
+  const counts = await printCatalog(store);
 
   if (args.json) {
     console.log("\n" + JSON.stringify({ results, counts }, null, 2));

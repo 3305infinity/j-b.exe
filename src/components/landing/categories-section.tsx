@@ -32,7 +32,12 @@ export function CategoriesSection() {
           eyebrow="Categories"
           icon={LayoutGrid}
           align="center"
-          title="Every kind of opportunity, one place"
+          title={
+            <>
+              Every kind of opportunity,{" "}
+              <em className="italic text-brand-sky">one place</em>
+            </>
+          }
           description="Career growth isn't only job boards. J*B Finder tracks the contests, grants and programs that actually move a student's résumé forward."
         />
 
@@ -46,15 +51,9 @@ export function CategoriesSection() {
                 key={category.type}
                 type="button"
                 onClick={() => goToResults({ kind: category.type, query: "" })}
-                className="group relative flex h-full w-full flex-col items-start gap-3 overflow-hidden rounded-2xl border border-line bg-surface p-6 text-left transition-[transform,border-color,box-shadow] duration-300 hover:-translate-y-1 hover:border-line-strong hover:shadow-[0_24px_60px_-30px_var(--brand)]"
+                className="group relative flex h-full w-full flex-col items-start gap-3 rounded-xl border border-line bg-surface p-6 text-left transition-colors duration-200 hover:border-line-strong hover:bg-foreground/[0.02]"
               >
-                {/* Hover wash */}
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-br from-brand/[0.12] to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-                />
-
-                <span className="relative grid size-11 place-items-center rounded-xl border border-line-strong bg-foreground/[0.04]">
+                <span className="relative grid size-11 place-items-center rounded-lg border border-line-strong bg-foreground/[0.04]">
                   <Icon className={cn("size-5", category.accent)} />
                 </span>
 

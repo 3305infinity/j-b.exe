@@ -56,7 +56,12 @@ export function ProgressSection() {
               eyebrow="The whole loop"
               icon={Target}
               align="center"
-              title="Rejection is loud. Progress is quiet."
+              title={
+                <>
+                  Rejection is loud.{" "}
+                  <em className="italic text-brand-sky">Progress is quiet.</em>
+                </>
+              }
               description="J*B Finder keeps a running record of the quiet part — so a slow week reads as a slow week, not as failure."
             />
 
@@ -67,9 +72,9 @@ export function ProgressSection() {
                   <div
                     key={step.title}
                     style={{ animationDelay: `${i * 60}ms` }}
-                    className="animate-pop rounded-2xl border border-line bg-background/40 p-5 backdrop-blur"
+                    className="animate-pop rounded-xl border border-line bg-background/60 p-5"
                   >
-                    <span className="grid size-10 place-items-center rounded-xl border border-line-strong bg-foreground/[0.04]">
+                    <span className="grid size-10 place-items-center rounded-lg border border-line-strong bg-foreground/[0.04]">
                       <Icon className="size-[18px] text-brand-sky" />
                     </span>
                     <p className="mt-4 text-[15px] font-semibold text-foreground">

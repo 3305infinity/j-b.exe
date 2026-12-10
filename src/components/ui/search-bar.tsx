@@ -123,8 +123,10 @@ export function SearchBar({
         className={cn(
           "relative flex items-center gap-2 rounded-2xl border bg-surface/90 backdrop-blur transition-[border-color,box-shadow]",
           compact ? "h-12 pl-3.5 pr-1.5" : "h-[60px] pl-5 pr-2",
+          // A focus ring, not a halo. The old style stacked a 4px glow on
+          // a 60px brand-coloured bloom, which is the look being removed.
           focused
-            ? "border-brand/60 shadow-[0_0_0_4px_rgb(91_112_247/0.14),0_24px_60px_-28px_var(--brand)]"
+            ? "border-brand/70 shadow-[0_0_0_3px_rgb(91_112_247/0.16)]"
             : "border-line-strong",
         )}
       >

@@ -9,8 +9,11 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
+        // Solid brand with one hairline highlight. The gradient plus a
+        // 40px coloured drop shadow was the button equivalent of the
+        // glowing cards: it read as a render, not a control.
         primary:
-          "relative overflow-hidden bg-gradient-to-b from-brand-soft to-brand text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.35),0_0_0_1px_var(--brand),0_16px_40px_-14px_var(--brand)] hover:brightness-110 active:scale-[0.985]",
+          "relative overflow-hidden bg-brand text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.2)] hover:bg-brand-soft active:scale-[0.985]",
         secondary:
           "border border-line-strong bg-foreground/[0.04] text-foreground hover:bg-foreground/[0.08] active:scale-[0.985]",
         ghost:

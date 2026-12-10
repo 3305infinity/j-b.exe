@@ -76,9 +76,17 @@ export function ExploreSection() {
             eyebrow="Explore"
             icon={Flame}
             title={
-              indiaFirst
-                ? "Recently added in India"
-                : "Recently added and closing soon"
+              indiaFirst ? (
+                <>
+                  Recently added{" "}
+                  <em className="italic text-brand-sky">in India</em>
+                </>
+              ) : (
+                <>
+                  Recently added and{" "}
+                  <em className="italic text-brand-sky">closing soon</em>
+                </>
+              )
             }
             description={
               indiaFirst

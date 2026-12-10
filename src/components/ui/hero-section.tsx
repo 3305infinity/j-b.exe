@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import useSWR from "swr";
 import { ArrowRight, Clock, Play, Sparkles } from "lucide-react";
 
@@ -21,6 +22,38 @@ const CARD_POSITIONS = [
   { className: "right-[1%] top-[14%]", depth: 34, tilt: "5deg", delay: "0.7s" },
   { className: "right-[4%] top-[64%]", depth: 20, tilt: "-4deg", delay: "2.1s" },
 ];
+
+/**
+ * What is actually in the catalog, counted now.
+ *
+ * Renders nothing until the API answers — an unreachable endpoint means no
+ * claim, not a cached or guessed one, on the first sentence anybody reads
+ * about how complete this thing is.
+ */
+function CatalogNote() {
+  const { data } = useSWR<{
+    totalListings: number;
+    sources: { status: string }[];
+  }>("/api/sources", fetcher, { revalidateOnFocus: false });
+
+  if (!data) return null;
+
+  const live = data.sources.filter((s) => s.status === "live").length;
+
+  return (
+    <p className="mt-7 text-center text-[12.5px] text-muted-2">
+      {data.totalListings.toLocaleString("en-IN")} open listings from {live}{" "}
+      live {live === 1 ? "source" : "sources"}.{" "}
+      <Link
+        href="/sources"
+        className="underline underline-offset-4 transition-colors hover:text-foreground"
+      >
+        See every source
+      </Link>
+      .
+    </p>
+  );
+}
 
 function FloatingCards() {
   const layerRef = React.useRef<HTMLDivElement>(null);
@@ -169,11 +202,19 @@ export function HeroSection() {
             {TYPES.length} kinds of opportunity, one feed
           </span>
 
-          <h1 className="animate-rise-2 mt-7 text-[clamp(40px,6.2vw,76px)] font-bold leading-[1.02] tracking-[-0.035em] text-foreground">
+          {/*
+            Same words, same drawn underline, same drifting cards — the
+            typeface is what changed. A bold geometric sans at 76px is the
+            house style of every generated landing page; a display serif
+            with a real italic is the single thing that makes a headline
+            look set rather than defaulted. Weight stays 400: Instrument
+            Serif has no bold, and a synthesised one would undo it.
+          */}
+          <h1 className="animate-rise-2 mt-7 font-display text-[clamp(44px,6.8vw,88px)] font-normal leading-[1.03] tracking-[-0.025em] text-foreground">
             Your next opportunity
             <br className="hidden sm:block" /> is out there.{" "}
             <span className="relative inline-block">
-              <span className="text-gradient-brand">Let&apos;s find it.</span>
+              <span className="italic text-brand-sky">Let&apos;s find it.</span>
               <svg
                 viewBox="0 0 520 22"
                 preserveAspectRatio="none"
@@ -267,10 +308,15 @@ export function HeroSection() {
           </Button>
         </div>
 
-        <p className="mt-7 text-center text-[12.5px] text-muted-2">
-          Early build — no sources are connected yet, so the catalog is
-          currently empty.
-        </p>
+        {/*
+          This line used to read "no sources are connected yet, so the
+          catalog is currently empty" — hardcoded, and false: the page was
+          rendering thousands of real listings directly underneath it. It
+          now states what is actually in the database, counted at request
+          time, and links to the page that breaks it down. Nothing here is
+          written unless the API answered.
+        */}
+        <CatalogNote />
       </div>
     </section>
   );

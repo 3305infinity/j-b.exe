@@ -1,4 +1,5 @@
 import { CategoriesSection } from "@/components/landing/categories-section";
+import { CrowdSection } from "@/components/landing/crowd-section";
 import { ExploreSection } from "@/components/landing/explore-section";
 import { HowItWorksSection } from "@/components/landing/how-it-works-section";
 import { ProgressSection } from "@/components/landing/progress-section";
@@ -13,6 +14,12 @@ export default function LandingPage() {
 
       <main id="top" className="flex-1">
         <HeroSection />
+        {/*
+          The crowd goes second, straight after the hero: it states the
+          problem before the page starts showing solutions, and it is the
+          thing that makes this page look like somebody made it.
+        */}
+        <CrowdSection />
         <ExploreSection />
         <CategoriesSection />
         <HowItWorksSection />
