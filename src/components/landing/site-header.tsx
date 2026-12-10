@@ -57,7 +57,7 @@ export function SiteHeader() {
           href="#top"
           className="flex shrink-0 items-center gap-2.5 font-semibold tracking-tight text-foreground"
         >
-          <LogoTile className="size-8" />
+          <LogoTile className="size-8" title={null} />
           <span className="text-[17px]">{SITE.name}</span>
         </a>
 

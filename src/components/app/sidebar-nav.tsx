@@ -105,7 +105,7 @@ function SidebarNavMarkup({
           onClick={onNavigate}
           className="flex items-center gap-2.5 px-3 py-5 font-semibold tracking-tight text-foreground"
         >
-          <LogoTile className="size-8" />
+          <LogoTile className="size-8" title={null} />
           <span className="text-[17px]">{SITE.name}</span>
         </Link>
 
@@ -158,7 +158,7 @@ function SidebarNavMarkup({
         onClick={onNavigate}
         className="flex items-center gap-2.5 px-3 py-5 font-semibold tracking-tight text-foreground"
       >
-        <LogoTile className="size-8" />
+        <LogoTile className="size-8" title={null} />
         <span className="text-[17px]">{SITE.name}</span>
       </Link>
 

@@ -30,7 +30,7 @@ export default function AuthLayout({
           href="/"
           className="mx-auto mb-7 flex w-fit items-center gap-2 font-semibold tracking-tight text-foreground"
         >
-          <LogoTile className="size-8" />
+          <LogoTile className="size-8" title={null} />
           <span className="text-[17px]">{SITE.name}</span>
         </Link>
 

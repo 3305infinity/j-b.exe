@@ -13,38 +13,38 @@ import { cn } from "@/lib/utils";
  * colour it sits in, while the asterisk keeps the brand violet in both
  * themes.
  */
-export function Logo({
-  className,
-  title = "J*B Finder",
+/**
+ * The letterforms, drawn once.
+ *
+ * Shared by every placement so the inline mark and the tiled mark can never
+ * drift apart. The geometry is identical to `src/app/icon.svg`, which has to
+ * stay a static file for Next's metadata convention — that is the one copy
+ * of these paths that cannot be deduplicated, so it carries a note saying so.
+ */
+function LogoGlyphs({
+  letterFill,
+  starFill,
 }: {
-  className?: string;
-  /** Pass null when an adjacent wordmark already names the product. */
-  title?: string | null;
+  letterFill: string;
+  starFill: string;
 }) {
   return (
-    <svg
-      viewBox="0 0 120 120"
-      role={title ? "img" : "presentation"}
-      aria-hidden={title ? undefined : true}
-      className={cn("shrink-0", className)}
-    >
-      {title && <title>{title}</title>}
-
+    <>
       {/* J */}
       <path
         d="M30 24h22v48c0 14.5-9.5 24-23.5 24C16 96 7 88 4 76l20-6c1 5 3.5 7.5 7 7.5 3.5 0 5-2.5 5-7.5V24z"
-        fill="currentColor"
+        fill={letterFill}
         transform="translate(14 0)"
       />
 
       {/* B */}
       <path
         d="M68 24h26c14 0 23 7 23 18 0 6.5-3.5 11.5-9 14.5 7 2.5 11.5 8 11.5 15.5 0 12-9.5 20-25 20H68V24zm21 28c4.5 0 7-2 7-5.5s-2.5-5.5-7-5.5h-1v11h1zm2 27c5 0 7.5-2 7.5-6s-2.5-6-7.5-6h-3v12h3z"
-        fill="currentColor"
+        fill={letterFill}
       />
 
       {/* The asterisk, on top of both letters — it belongs to the name. */}
-      <g fill="var(--brand, #7c4dff)">
+      <g fill={starFill}>
         <rect x="38" y="52" width="48" height="13" rx="1.5" />
         <rect
           x="55.5"
@@ -63,56 +63,64 @@ export function Logo({
           transform="rotate(-45 62 58.5)"
         />
       </g>
+    </>
+  );
+}
+
+export function Logo({
+  className,
+  title = "J*B Finder",
+}: {
+  className?: string;
+  /** Pass null when an adjacent wordmark already names the product. */
+  title?: string | null;
+}) {
+  return (
+    <svg
+      viewBox="0 0 120 120"
+      role={title ? "img" : "presentation"}
+      aria-hidden={title ? undefined : true}
+      className={cn("shrink-0", className)}
+    >
+      {title && <title>{title}</title>}
+      <LogoGlyphs letterFill="currentColor" starFill="var(--brand, #7c4dff)" />
     </svg>
   );
 }
 
 /**
- * The asterisk alone.
+ * The app icon, as it appears in navigation.
  *
- * At the ~32px a navigation tile gives you, three glyphs become mud — and
- * the wordmark sitting immediately beside it already says "J*B Finder", so
- * repeating the letters there is redundant as well as illegible. The
- * asterisk is the distinctive part of the name and survives the size.
+ * This is deliberately the *same* artwork as the browser tab icon: a dark
+ * plate, white letterforms, violet asterisk. It used to be a sky-to-violet
+ * gradient tile showing only the asterisk, on the reasoning that three
+ * glyphs turn to mud at the ~32px a nav tile gives you. That reasoning was
+ * not wrong about legibility, but it was wrong about what matters here —
+ * it meant the icon in the tab and the icon in the product were two
+ * different marks, which is the one thing an icon cannot afford to be.
  *
- * The full `Logo` is still what the tab icon and any large placement use.
+ * Drawn as SVG rather than an <img> so it stays sharp at any size and on
+ * any display, and so the plate's corner radius scales with the mark
+ * instead of being a fixed pixel value that only looks right at 32px.
  */
-export function LogoMark({ className }: { className?: string }) {
+export function LogoTile({
+  className,
+  title = "J*B Finder",
+}: {
+  className?: string;
+  /** Pass null when an adjacent wordmark already names the product. */
+  title?: string | null;
+}) {
   return (
-    <svg viewBox="0 0 48 48" aria-hidden="true" className={cn("shrink-0", className)}>
-      <g fill="currentColor">
-        <rect x="6" y="18" width="36" height="11" rx="2" />
-        <rect
-          x="18.5"
-          y="6"
-          width="11"
-          height="36"
-          rx="2"
-          transform="rotate(45 24 24)"
-        />
-        <rect
-          x="18.5"
-          y="6"
-          width="11"
-          height="36"
-          rx="2"
-          transform="rotate(-45 24 24)"
-        />
-      </g>
-    </svg>
-  );
-}
-
-/** The mark in its rounded tile, as it appears in navigation. */
-export function LogoTile({ className }: { className?: string }) {
-  return (
-    <span
-      className={cn(
-        "grid shrink-0 place-items-center rounded-lg bg-gradient-to-br from-brand-sky to-brand-violet shadow-[0_8px_20px_-8px_var(--brand)]",
-        className,
-      )}
+    <svg
+      viewBox="0 0 120 120"
+      role={title ? "img" : "presentation"}
+      aria-hidden={title ? undefined : true}
+      className={cn("shrink-0", className)}
     >
-      <LogoMark className="size-[58%] text-white" />
-    </span>
+      {title && <title>{title}</title>}
+      <rect width="120" height="120" rx="26" fill="#1a0b2e" />
+      <LogoGlyphs letterFill="#ffffff" starFill="#8b5cf6" />
+    </svg>
   );
 }
