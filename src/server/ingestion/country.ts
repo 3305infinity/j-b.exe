@@ -295,6 +295,26 @@ export function resolveCountry(
     return null;
   }
 
+  /**
+   * The structured "US-WA-Bellevue" shape some ATS boards publish.
+   *
+   * ISO 3166-2 in all but name: country code, subdivision code, city. The
+   * leading two letters sit in a position reserved for a country, which
+   * makes them as unambiguous as a feed's own country field — unlike the
+   * same two letters loose in free text, where "li" is a city fragment far
+   * more often than it is Liechtenstein.
+   *
+   * The shape has to match in full before the code is read. Requiring a
+   * short subdivision segment and a third segment after it is what keeps
+   * "Full-Time-Remote" and "Part-Time-Contract" out: neither opens with
+   * exactly two letters followed by a hyphen.
+   */
+  const structured = /^([a-z]{2})-([a-z0-9]{1,3})-(.+)$/.exec(text);
+  if (structured) {
+    const iso = ISO_A2[structured[1]];
+    if (iso) return iso;
+  }
+
   const segments = text.split(/[,/|•·–—]+/).map((s) => s.trim()).filter(Boolean);
 
   // A country name anywhere in the string, last segment first — feeds write

@@ -12,6 +12,7 @@ import { useSaved } from "@/hooks/use-saved";
 import {
   describeCompensation,
   describeDeadline,
+  describePlace,
   describePosted,
   type JobCard,
 } from "@/lib/api";
@@ -69,6 +70,7 @@ export function OpportunityCard({
   const posted = describePosted(job.postedAt);
   const pay = describeCompensation(job.compensation);
   const script = scriptLabel(job.title);
+  const place = describePlace(job.location, job.country);
 
   async function onSave() {
     if (!ensureSignedIn()) return;
@@ -156,8 +158,10 @@ export function OpportunityCard({
         <div className="flex items-center gap-1.5">
           <dt className="sr-only">Location</dt>
           <MapPin className="size-3.5 text-muted-2" />
+          {/* Employer wording, resolved country, work mode — the country
+              only when the wording does not already carry it. */}
           <dd>
-            {[job.location ?? "Location not stated", mode ? MODE_LABEL[mode] : null]
+            {[place.text, place.country, mode ? MODE_LABEL[mode] : null]
               .filter(Boolean)
               .join(" · ")}
           </dd>

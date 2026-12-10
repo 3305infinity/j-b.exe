@@ -29,6 +29,17 @@ export function toCard(job: CatalogJob) {
     type: job.type,
     roleCategory: job.roleCategory,
     location: job.location,
+    /**
+     * The country we resolved, which is not the same thing as `location`.
+     *
+     * `location` is the employer's own wording — "Bengaluru, in",
+     * "Ho Chi Minh city, vn", "Hybrid" — and it is kept verbatim. The
+     * resolved country is what every country filter and the India-first
+     * ordering actually run on, so a card that showed only the raw text
+     * left the reader unable to see which bucket a listing was in. Null
+     * when it could not be resolved, never guessed.
+     */
+    country: job.country,
     mode: job.mode,
 
     compensation: intel

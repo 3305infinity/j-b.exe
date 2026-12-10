@@ -98,6 +98,38 @@ export interface JobEligibility {
   minExperienceYears: number | null;
 }
 
+/**
+ * How a card should present where a role is.
+ *
+ * The employer's own wording is always shown and never rewritten — it is
+ * often more useful than the country ("Bengaluru, in" tells you the city).
+ * The resolved country is appended only when the wording does not already
+ * carry it, so "Bangalore, India" does not become "Bangalore, India ·
+ * India" while "Hybrid" and "Ho Chi Minh city, vn" both gain the country
+ * that the filters actually ran on.
+ *
+ * Returns the country separately rather than a joined string so the caller
+ * can style it as the derived value it is.
+ */
+export function describePlace(
+  location: string | null,
+  country: string | null,
+): { text: string; country: string | null; countryKnown: boolean } {
+  const text = location?.trim() || "Location not specified by employer";
+
+  if (!country) return { text, country: null, countryKnown: false };
+
+  const alreadyStated = location
+    ? location.toLowerCase().includes(country.toLowerCase())
+    : false;
+
+  return {
+    text,
+    country: alreadyStated ? null : country,
+    countryKnown: true,
+  };
+}
+
 export interface JobCard {
   id: string;
   slug: string;
@@ -108,6 +140,8 @@ export interface JobCard {
   type: string;
   roleCategory: string;
   location: string | null;
+  /** The country we resolved, not the employer's wording. Null when unknown. */
+  country: string | null;
   mode: string;
   compensation: JobCompensation;
   postedAt: string | null;

@@ -508,6 +508,15 @@ const COUNTRY_CASES: [string | null, string | null, string | null][] = [
   // match here.
   ["Ho Chi Minh city, li", null, null],
   ["Austin, TX", null, "United States"],
+  // The "US-WA-Bellevue" shape some ATS boards publish: ISO 3166-2 in all
+  // but name. The leading code sits in a position reserved for a country,
+  // which is what makes reading it safe here and not in free text.
+  ["US-WA-Bellevue", null, "United States"],
+  ["IN-KA-Bengaluru", null, "India"],
+  // ...and the strings that must not be mistaken for that shape.
+  ["Full-Time-Remote", null, null],
+  ["Part-Time-Contract", null, null],
+  ["Work-From-Home", null, null],
   // Unknown stays unknown; nothing is invented.
   ["Remote", null, null],
   [null, "zz", "zz"],

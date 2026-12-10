@@ -26,6 +26,7 @@ import {
   describeCompensation,
   describeDeadline,
   describeEligibility,
+  describePlace,
   describeWhoCanApply,
   describePosted,
   type JobCard as JobCardData,
@@ -74,6 +75,7 @@ export function JobCard({ job }: { job: JobCardData }) {
   const category = categoryForType(job.type);
   const mode = toModeKey(job.mode);
   const script = scriptLabel(job.title);
+  const place = describePlace(job.location, job.country);
 
   async function onSave() {
     // Sends a signed-out visitor to login carrying this page as the return
@@ -227,11 +229,21 @@ export function JobCard({ job }: { job: JobCardData }) {
 
           {/* Meta */}
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-muted">
+            {/*
+              The employer's wording, then the country we resolved from it —
+              and only when the wording does not already say so. The reader
+              can see which country bucket a listing is in, which is what
+              the India-first ordering and every country filter run on,
+              without the raw text being rewritten to match.
+            */}
             <Meta
               icon={MapPin}
               className={job.location ? undefined : "text-muted-2"}
             >
-              {job.location ?? "Location not specified by employer"}
+              {place.text}
+              {place.country && (
+                <span className="text-muted-2">· {place.country}</span>
+              )}
             </Meta>
 
             <Meta
