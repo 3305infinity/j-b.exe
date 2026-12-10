@@ -34,8 +34,20 @@ import { createStore } from "@/server/ingestion/store";
  *   npm run discover:boards -- --dry-run    # probe and report, register nothing
  */
 
-/** ATS connectors worth probing a company slug against. */
-const ATS = ["greenhouse", "lever", "ashby", "workable", "recruitee"] as const;
+/**
+ * ATS connectors worth probing a company slug against.
+ *
+ * SmartRecruiters was implemented but never probed here, so the only boards
+ * it ever had were ones added by hand.
+ */
+const ATS = [
+  "greenhouse",
+  "lever",
+  "ashby",
+  "workable",
+  "recruitee",
+  "smartrecruiters",
+] as const;
 
 /**
  * Candidate company slugs.
@@ -61,6 +73,66 @@ const CANDIDATES = [
   "apnaco", "scaler", "newtonschool", "springworks", "plivo", "exotel",
   "atlan", "fampay", "jar", "cult", "healthifyme", "practo", "pristyncare",
   "turtlemint", "ditto", "smallcase", "tickertape", "wint", "stable",
+
+  /*
+   * A second, larger India pass.
+   *
+   * The live catalog resolved only 711 listings to India against 5,041
+   * elsewhere, and the cause is structural rather than a bug: every ATS
+   * connector is company-by-company, so India coverage is exactly as wide
+   * as this list is. The India-only job boards — Naukri, Internshala,
+   * Foundit, Instahyre, Cutshort, Hirist, Apna, Wellfound — all forbid
+   * automated collection in their terms, and that route stays closed. The
+   * legitimate path to Indian listings is Indian employers' own career
+   * pages, which is this.
+   *
+   * Every one still has to answer `probeBoard` with real postings before
+   * it is registered, so a wrong guess here costs one request and adds
+   * nothing to the catalog.
+   */
+
+  // IT services and global capability centres, India's largest employers
+  // of new graduates by a wide margin.
+  "infosys", "wipro", "tcs", "hcltech", "techmahindra", "ltimindtree",
+  "mphasis", "persistent", "zensar", "cyient", "happiestminds", "coforge",
+  "birlasoft", "sonata", "hexaware", "newgen", "intellect", "nucleus",
+  "quesscorp", "firstsource", "wns", "genpact", "ugamsolutions",
+  "thoughtworks", "publicissapient", "globallogic", "epam", "nagarro",
+  "xoriant", "gslab", "clarivate", "tigeranalytics", "fractal",
+  "mathco", "quantiphi", "latentview", "affine", "coriolis",
+
+  // Indian banks, insurers and financial services
+  "hdfcbank", "icicibank", "axisbank", "kotak", "yesbank", "idfcfirstbank",
+  "bajajfinserv", "bajajfinance", "pinelabs", "razorpayx", "cashfree",
+  "payu", "billdesk", "mswipe", "instamojo", "lendingkart", "capitalfloat",
+  "indifi", "kreditbee", "moneyview", "fibe", "zestmoney", "aditi",
+  "angelone", "upstox", "fyers", "dhan", "indmoney", "scripbox",
+  "wealthy", "kuvera", "piggy", "stockgro", "rupeek", "finbox",
+
+  // Consumer internet, commerce and logistics
+  "bigbasket", "licious", "countrydelight", "wakefit", "boat", "noise",
+  "mamaearth", "sugarcosmetics", "purplle", "bombayshavingcompany",
+  "thesouledstore", "bewakoof", "snitch", "zivame", "firstcry",
+  "pepperfry", "urbanic", "ajio", "tatacliq", "tataneu", "jiomart",
+  "ecomexpress", "xpressbees", "lastmile", "porter", "blackbuck",
+  "locus", "fareye", "shadowfax", "zomatohyperpure", "swiggyinstamart",
+
+  // Health, education and SaaS
+  "cure", "tataonemg", "netmeds", "apollo247", "medibuddy", "phable",
+  "whitehatjr", "cuemath", "emeritus", "greatlearning", "simplilearn",
+  "testbook", "adda247", "doubtnut", "toppr", "embibe", "lido",
+  "sprinto", "zluri", "rocketlane", "facilio", "zenduty", "hyperverge",
+  "fyle", "chargezen", "nected", "appsmith", "devtron", "flyfin",
+  "spotdraft", "clarisights", "toplyne", "nanonets", "mindtickleindia",
+  "skitai", "observe", "airbase", "chargebeeindia", "zarget",
+
+  // Deep tech, space, energy and manufacturing — a large and often missed
+  // slice of Indian engineering hiring.
+  "agnikul", "skyroot", "pixxel", "digantara", "dhruvaspace", "bellatrix",
+  "etherealx", "tonbo", "ideaforge", "garuda", "newspace", "zetwerk",
+  "ather", "ola-electric", "olaelectric", "euler", "altigreen", "bounce",
+  "log9", "exponent", "battrixx", "statiq", "charge-zone", "magenta",
+  "stellapps", "ninjacart", "deheat", "waycool", "absolute", "arya",
 
   // Global technology, all of which hire in India
   "stripe", "databricks", "figma", "notion", "dropbox", "gitlab", "zapier",

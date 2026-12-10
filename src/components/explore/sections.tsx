@@ -174,7 +174,14 @@ export function ExploreSections({ className }: { className?: string }) {
             </span>
             . These categories are queried on every load — they are empty
             because no connected source currently publishes them, not because
-            they are filtered out.
+            they are filtered out.{" "}
+            <Link
+              href="/sources"
+              className="text-muted underline underline-offset-4 transition-colors hover:text-foreground"
+            >
+              See every source and what is blocking the rest
+            </Link>
+            .
           </span>
         </p>
       )}

@@ -1,5 +1,6 @@
 import { SOURCE_CATALOG } from "@/lib/sources/catalog";
 import { ashbyConnector } from "@/server/ingestion/connectors/ashby";
+import { codeforcesConnector } from "@/server/ingestion/connectors/codeforces";
 import { devfolioConnector } from "@/server/ingestion/connectors/devfolio";
 import { devpostConnector } from "@/server/ingestion/connectors/devpost";
 import { arbeitnowConnector } from "@/server/ingestion/connectors/arbeitnow";
@@ -31,6 +32,9 @@ const IMPLEMENTED: JobConnector[] = [
   // structurally carry them.
   devpostConnector,
   devfolioConnector,
+  // Competitive programming, which the hackathon platforms do not carry:
+  // COMPETITION was at zero while HACKATHON had 73.
+  codeforcesConnector,
   // Remote-first jobs, which the company-by-company ATS boards reach only
   // by accident.
   remotiveConnector,

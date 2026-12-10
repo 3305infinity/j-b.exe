@@ -302,6 +302,24 @@ const PLATFORMS: SourceMeta[] = [
     docsUrl: "https://devfolio.co/hackathons",
   },
   {
+    id: "codeforces",
+    label: "Codeforces",
+    kind: "PUBLIC_API",
+    // Competitive-programming rounds, not hackathons. Kept distinct so the
+    // empty COMPETITION category stops hiding inside a full HACKATHON one.
+    defaultOpportunityType: "COMPETITION",
+    group: "platform",
+    enabledByDefault: true,
+    // Contests are announced days ahead and the list is small, so there is
+    // nothing to gain from polling harder than this.
+    defaultSyncIntervalMinutes: 360,
+    minRequestIntervalMs: 2000,
+    accessRequirement: null,
+    complianceNote:
+      "Official documented API at codeforces.com/apiHelp, unauthenticated for public methods. robots.txt allows all general agents (User-agent: * → Allow: /) with Content-Signal search=yes, use=reference; the named Disallow entries are model-training crawlers, which this is not. Free to enter and open worldwide, including India.",
+    docsUrl: "https://codeforces.com/apiHelp",
+  },
+  {
     id: "internshala",
     label: "Internshala",
     kind: "PLACEHOLDER",

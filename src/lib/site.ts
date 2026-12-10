@@ -4,6 +4,7 @@ import {
   Server,
   KanbanSquare,
   LayoutDashboard,
+  Radar,
   Settings,
   TrendingUp,
   User,
@@ -68,6 +69,16 @@ export const NAV_ITEMS: NavItem[] = [
 ];
 
 export const SECONDARY_NAV: NavItem[] = [
+  /*
+   * Public, unlike /admin below it. How complete a search was is something
+   * the person searching should be able to check, not only an operator.
+   */
+  {
+    href: "/sources",
+    label: "Sources",
+    icon: Radar,
+    hint: "Where these listings come from",
+  },
   {
     href: "/admin",
     label: "Ingestion",
