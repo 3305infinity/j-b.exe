@@ -5,6 +5,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { getPrisma } from "@/server/db";
 import { PrismaCatalogRepository } from "@/server/catalog/prisma-catalog";
 import type { CatalogJob, CatalogPage } from "@/server/catalog/types";
+import { LOCATION_SCOPES } from "@/lib/explore-filters";
 import type { ExploreFilters } from "@/server/catalog/query";
 import { searchIds } from "@/server/catalog/search";
 import { VISIBLE, buildWhere } from "@/server/catalog/where";
@@ -62,19 +63,49 @@ export async function searchExplore(
    * first, then each company's second, and so on. Freshness still decides
    * the order *within* a company; it just no longer decides the whole page.
    *
-   * Only the default view does this. A user who picks "Recently posted" or
-   * searches has told us what they want, and shuffling it would be wrong.
+   * This applies to recency browsing too, not only to the bare default.
+   * Every Discover shelf asks for `sort=recent`, and that used to opt out
+   * of interleaving — so all eight cards on "Recently added" came back as
+   * one employer, which is exactly the wall this was written to prevent.
+   * Asking for the newest listings is not the same as asking for one
+   * company's newest listings.
+   *
+   * A deadline or title sort is left alone: those are explicit orderings
+   * where the user is asking for a specific sequence, and reshuffling
+   * them would be wrong. A keyword search is left alone for the same
+   * reason — relevance decides.
    */
-  const diversify = !filters.sort && !matches;
+  const diversify =
+    !matches && (filters.sort === undefined || filters.sort === "recent");
 
-  const orderBy: Prisma.OpportunityOrderByWithRelationInput | undefined =
-    rankSorted
-      ? undefined
-      : filters.sort === "deadline"
-        ? { deadline: "asc" }
-        : filters.sort === "title"
-          ? { title: "asc" }
-          : { lastSeenAt: "desc" };
+  /**
+   * Recency means the date the employer posted, not the date we synced.
+   *
+   * `lastSeenAt` is when a listing was last present in a feed, which moves
+   * every time ingestion runs. Ordering by it made "Recently added" a
+   * ranking of whichever board happened to sync last — 7,503 of 7,772
+   * active listings have a posting date that differs from their sync
+   * date, so for almost the whole catalog these were different questions
+   * with the same answer shown.
+   *
+   * Listings with no stated posting date sort last rather than first: an
+   * absent date is not evidence of freshness.
+   */
+  const RECENT_ORDER: Prisma.OpportunityOrderByWithRelationInput[] = [
+    { postedAt: { sort: "desc", nulls: "last" } },
+    { lastSeenAt: "desc" },
+  ];
+
+  const orderBy:
+    | Prisma.OpportunityOrderByWithRelationInput
+    | Prisma.OpportunityOrderByWithRelationInput[]
+    | undefined = rankSorted
+    ? undefined
+    : filters.sort === "deadline"
+      ? { deadline: "asc" }
+      : filters.sort === "title"
+        ? { title: "asc" }
+        : RECENT_ORDER;
 
   if (rankSorted && matches) {
     // Narrow to the page in rank order, then load only those rows.
@@ -114,7 +145,7 @@ export async function searchExplore(
     const [candidates, total] = await Promise.all([
       db.opportunity.findMany({
         where,
-        orderBy: { lastSeenAt: "desc" },
+        orderBy: RECENT_ORDER,
         take: DIVERSIFY_SCAN_LIMIT,
         select: { id: true, companyId: true },
       }),
@@ -184,8 +215,16 @@ export async function searchExplore(
 export async function exploreFacets(client?: PrismaClient) {
   const db = client ?? getPrisma();
 
-  const [types, modes, companies, locations, sources, experience, countries] =
-    await Promise.all([
+  const [
+    types,
+    modes,
+    companies,
+    locations,
+    sources,
+    experience,
+    countries,
+    scopes,
+  ] = await Promise.all([
       db.opportunity.groupBy({
         by: ["type"],
         where: { lifecycle: { in: VISIBLE as never } },
@@ -221,6 +260,22 @@ export async function exploreFacets(client?: PrismaClient) {
         where: { lifecycle: { in: VISIBLE as never }, country: { not: null } },
         _count: true,
       }),
+      /**
+       * Real counts behind each scope option, run through the same clause
+       * the filter will use.
+       *
+       * Counted rather than derived from the country facet, because
+       * "Remote — open to India" is not a country bucket: it is a mode plus
+       * stated-India evidence, and no groupBy can answer it. Showing a
+       * number we computed a different way than we filter would be a
+       * number that does not match what the user then sees.
+       */
+      Promise.all(
+        LOCATION_SCOPES.filter((s) => s !== "all").map(async (scope) => ({
+          value: scope,
+          count: await db.opportunity.count({ where: buildWhere({ scope }) }),
+        })),
+      ),
     ]);
 
   const count = (row: { _count: unknown }) => row._count as unknown as number;
@@ -241,5 +296,6 @@ export async function exploreFacets(client?: PrismaClient) {
       .map((c) => ({ value: c.country!, count: count(c) }))
       .sort((a, b) => b.count - a.count),
     sources: sources.map((s) => ({ value: s.sourceId, count: count(s) })),
+    scopes,
   };
 }

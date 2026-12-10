@@ -84,6 +84,40 @@ export function buildWhere(
     and.push({ country: { in: filters.countries } });
   }
 
+  /**
+   * India-first location scope.
+   *
+   * `remote-india` is the one that needs care. A remote listing is **not**
+   * evidence that the employer will hire from India — plenty are remote
+   * within one country, or one timezone, or one right-to-work area.
+   * Treating "remote" as "remote anywhere" would put roles in front of
+   * Indian users that they cannot actually take, which is the same failure
+   * as inventing an eligibility verdict.
+   *
+   * So this scope demands the employer's own words: the listing is remote
+   * **and** names India, either in the parsed country or in the location
+   * text it published. A remote role that says only "Remote" does not
+   * qualify. That is deliberately strict, and it undercounts — the
+   * alternative overcounts, and overcounting here wastes applications.
+   */
+  if (filters.scope && filters.scope !== "all") {
+    if (filters.scope === "india") {
+      and.push({ country: "India" });
+    } else if (filters.scope === "remote-india") {
+      and.push({ mode: "REMOTE" as never });
+      and.push({
+        OR: [
+          { country: "India" },
+          { location: { contains: "india", mode: "insensitive" } },
+        ],
+      });
+    } else if (filters.scope === "global") {
+      // Everything that is not India-based. Explicitly not "everything":
+      // a user who picked Global is asking to look outside India.
+      and.push({ NOT: { country: "India" } });
+    }
+  }
+
   if (filters.location) {
     and.push({ location: { contains: filters.location, mode: "insensitive" } });
   }

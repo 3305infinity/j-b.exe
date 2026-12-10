@@ -45,6 +45,7 @@ import {
   type JobDetail,
 } from "@/lib/api";
 import { toModeKey, toRoleCategoryKey, toTypeKey } from "@/lib/enums";
+import { scriptLabel } from "@/lib/script";
 import {
   MODE_LABEL,
   ROLE_CATEGORY_LABEL,
@@ -296,6 +297,7 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
   const TypeIcon = typeMeta?.icon;
   const modeKey = toModeKey(job.mode);
   const roleKey = toRoleCategoryKey(job.roleCategory);
+  const titleScript = scriptLabel(job.title);
 
   const deadline = describeDeadline(job.deadline);
   const posted = describePosted(job.postedAt);
@@ -371,7 +373,16 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
           <OrgMark mark={job.company.mark} className="size-14 text-[16px]" />
 
           <div className="min-w-0 flex-1">
-            <h1 className="text-[22px] font-semibold leading-tight text-foreground sm:text-[26px]">
+            {/*
+              The employer's own title, verbatim and in its own direction.
+              If it is in another writing system a badge below says so — we
+              do not hold a translation, and writing an English title here
+              would be writing a job title the employer never published.
+            */}
+            <h1
+              dir="auto"
+              className="text-[22px] font-semibold leading-tight text-foreground sm:text-[26px]"
+            >
               {job.title}
             </h1>
             <p className="mt-1 text-[14px] text-muted">{job.company.name}</p>
@@ -381,6 +392,14 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/35 bg-brand/15 px-2.5 py-0.5 text-[11.5px] font-medium text-brand-sky">
                   {TypeIcon && <TypeIcon className="size-3" />}
                   {typeMeta.label}
+                </span>
+              )}
+              {titleScript && (
+                <span
+                  className="rounded-full border border-line bg-foreground/[0.04] px-2.5 py-0.5 text-[11.5px] text-muted-2"
+                  title="Posted by the employer in this writing system. The title is shown unchanged — we do not translate listings."
+                >
+                  {titleScript}
                 </span>
               )}
               {modeKey && (

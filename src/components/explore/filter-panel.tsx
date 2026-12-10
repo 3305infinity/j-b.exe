@@ -15,6 +15,11 @@ import { useFilters } from "@/hooks/use-filters";
 import type { Facets } from "@/lib/api";
 import { toDbEnum } from "@/lib/enums";
 import {
+  LOCATION_SCOPES,
+  SCOPE_HINT,
+  SCOPE_LABEL,
+} from "@/lib/explore-filters";
+import {
   BRANCHES,
   DEADLINE_WINDOWS,
   DEGREES,
@@ -168,6 +173,9 @@ export function FilterPanel({
     return [...india, ...rest];
   }, [facets]);
 
+  // "" and "all" both mean no restriction, so neither counts as a filter.
+  const scopeActive = Boolean(filters.scope) && filters.scope !== "all";
+
   // The slider needs concrete numbers; the filter itself stays nullable so
   // "no floor set" and "a floor of ₹0" remain different things.
   const minStipend = filters.minStipend ?? 0;
@@ -271,6 +279,59 @@ export function FilterPanel({
               />
             </div>
           </div>
+        </Group>
+
+        {/*
+          Location scope, first among the structural filters: this is an
+          India-first product, and "can I actually apply from here" is the
+          question that decides whether the rest of the list is worth
+          reading. Native radios so arrow keys, screen readers and the
+          label-click target all work without being re-implemented.
+        */}
+        <Group
+          title="Location scope"
+          count={scopeActive ? 1 : 0}
+          defaultOpen
+        >
+          <div role="radiogroup" aria-label="Location scope" className="space-y-1">
+            {LOCATION_SCOPES.map((s) => {
+              const checked = (filters.scope || "all") === s;
+              const found = facets?.scopes?.find((f) => f.value === s)?.count;
+              return (
+                <label
+                  key={s}
+                  className="flex cursor-pointer items-start gap-2.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-foreground/[0.03]"
+                >
+                  <input
+                    type="radio"
+                    name="location-scope"
+                    value={s}
+                    checked={checked}
+                    onChange={() => setFilters({ scope: s })}
+                    className="mt-[3px] size-3.5 shrink-0 accent-brand"
+                  />
+                  <span className="min-w-0">
+                    <span className="flex items-baseline gap-1.5 text-[12.5px] text-foreground">
+                      {SCOPE_LABEL[s]}
+                      {found !== undefined && (
+                        <span className="text-[10.5px] text-muted-2">
+                          {found}
+                        </span>
+                      )}
+                    </span>
+                    <span className="block text-[11.5px] leading-snug text-muted-2">
+                      {SCOPE_HINT[s]}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-[11.5px] leading-relaxed text-muted-2">
+            A role being remote is not evidence that the employer hires from
+            India, so “Remote — open to India” matches only listings that say
+            India themselves. It undercounts on purpose.
+          </p>
         </Group>
 
         <Group title="Opportunity type" count={filters.types.length} defaultOpen>

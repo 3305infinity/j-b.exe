@@ -22,6 +22,7 @@ import {
   serializeFilters,
   type Filters,
 } from "../src/lib/explore-filters";
+import { detectScript, scriptLabel } from "../src/lib/script";
 import { resolveCountry } from "../src/server/ingestion/country";
 import { buildWhere } from "../src/server/catalog/where";
 import {
@@ -300,6 +301,102 @@ section("Clause construction — unknown is never a match");
 
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Location scope.
+ *
+ * The one worth guarding is `remote-india`. "Remote" is not evidence that an
+ * employer will hire from India — plenty of remote roles are remote within
+ * one country or one right-to-work area. If the mode clause alone ever
+ * satisfied this scope, the product would be telling Indian users they can
+ * apply to roles they cannot, which is the same failure as inventing an
+ * eligibility verdict. So the clause must always pair the mode with stated
+ * India evidence.
+ */
+section("Location scope");
+{
+  const where = buildWhere(parseExploreFilters(params("scope=india")));
+  check(
+    "India scope matches the parsed country exactly",
+    find(where, (c) => c.country === ("India" as never)) !== undefined,
+  );
+}
+
+{
+  const where = buildWhere(parseExploreFilters(params("scope=remote-india")));
+  const mode = find(where, (c) => "mode" in c);
+  const evidence = find(where, (c) => {
+    const or = (c as { OR?: unknown[] }).OR;
+    return Array.isArray(or) && JSON.stringify(or).includes("india");
+  });
+
+  check("remote-India scope requires the remote mode", mode !== undefined);
+  check(
+    "remote-India scope also requires stated India evidence",
+    evidence !== undefined,
+    "a remote listing that never names India must not match",
+  );
+}
+
+{
+  const where = buildWhere(parseExploreFilters(params("scope=global")));
+  const not = find(where, (c) => "NOT" in c);
+  check(
+    "global scope excludes India rather than everything",
+    JSON.stringify(not) === JSON.stringify({ NOT: { country: "India" } }),
+    JSON.stringify(not),
+  );
+}
+
+{
+  const all = buildWhere(parseExploreFilters(params("scope=all")));
+  const none = buildWhere(parseExploreFilters(params("")));
+  check(
+    "all-locations adds no clause",
+    JSON.stringify(all) === JSON.stringify(none),
+  );
+
+  // A typo in a shared URL should widen the results, not silently narrow
+  // them to something nobody chose.
+  const typo = parseExploreFilters(params("scope=indai"));
+  check("an unrecognised scope is dropped, not guessed", typo.scope === undefined);
+  check(
+    "an unrecognised scope adds no clause",
+    JSON.stringify(buildWhere(typo)) === JSON.stringify(none),
+  );
+}
+
+{
+  const f = parseExploreFilters(params("scope=india"));
+  check("a scope counts as one active filter", countActiveFilters(f) === 1);
+  check(
+    "all-locations is not counted as a filter",
+    countActiveFilters(parseExploreFilters(params("scope=all"))) === 0,
+  );
+}
+
+{
+  // The browser and the API have to agree on the vocabulary, or a scope the
+  // user picked would be dropped on arrival.
+  for (const scope of ["india", "remote-india", "global"]) {
+    const serialized = serializeFilters({ ...EMPTY_FILTERS, scope });
+    const server = parseExploreFilters(new URLSearchParams(serialized));
+    check(
+      `client scope "${scope}" survives the trip to the server parser`,
+      server.scope === scope,
+      serialized,
+    );
+  }
+
+  const allScope = serializeFilters({ ...EMPTY_FILTERS, scope: "all" });
+  check(
+    "all-locations is left out of the URL",
+    allScope === "",
+    allScope,
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+
 section("Client filter state");
 {
   const original: Filters = {
@@ -447,6 +544,57 @@ check(
   unexpanded.length === 0,
   unexpanded.length ? `still raw: ${unexpanded.join(", ")}` : "",
 );
+
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Script labelling.
+ *
+ * The catalog carries listings employers published in other writing systems.
+ * The product shows those titles unchanged and labels the script — it never
+ * translates, because it holds no translation, and an invented English title
+ * would be an invented job title.
+ *
+ * The case that matters is the CJK one: kana is decisive for Japanese, but
+ * Han characters alone are not, so a Han-only title must be labelled by its
+ * script rather than asserted to be Chinese.
+ */
+section("Script labelling");
+{
+  const SCRIPT_CASES: [string, string | null][] = [
+    // A real title from the live catalog.
+    ["旗舰店运营店长（京东/天猫） Flagship Store Operations Manager", "Han"],
+    ["エンジニア 採用", "Japanese"],
+    ["소프트웨어 엔지니어", "Korean"],
+    ["Разработчик", "Cyrillic"],
+    ["מהנדס תוכנה", "Hebrew"],
+    ["सॉफ्टवेयर इंजीनियर", "Devanagari"],
+    // Latin script, accents and all, needs no badge — the reader is not
+    // helped by being told that "Ingénieur" uses Latin letters.
+    ["Ingénieur logiciel", null],
+    ["Software Engineer, Platform (Remote)", null],
+    ["Kỹ sư phần mềm", null],
+    ["", null],
+  ];
+
+  for (const [title, expected] of SCRIPT_CASES) {
+    const got = detectScript(title);
+    check(
+      `${JSON.stringify(title.slice(0, 28))} → ${JSON.stringify(expected)}`,
+      got === expected,
+      `got ${JSON.stringify(got)}`,
+    );
+  }
+
+  check(
+    "a mixed Han/English title is still labelled, not translated",
+    scriptLabel("央国企大用户销售代表 Key User Sales Rep") === "Han script",
+  );
+  check(
+    "an English title carries no script badge",
+    scriptLabel("Backend Engineer") === null,
+  );
+}
 
 /* -------------------------------------------------------------------------- */
 

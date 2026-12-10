@@ -11,6 +11,41 @@
  * the catalog to filter it locally.
  */
 
+/**
+ * India-first location scope.
+ *
+ * Lives here rather than beside the SQL clause because both halves need the
+ * same four values: the browser writes one into the URL, the API parses it
+ * back. A second copy on the server would eventually disagree, and a scope
+ * the server does not recognise is silently dropped — a drift that widens
+ * someone's results without telling them.
+ */
+export const LOCATION_SCOPES = [
+  "india",
+  "remote-india",
+  "global",
+  "all",
+] as const;
+
+export type LocationScope = (typeof LOCATION_SCOPES)[number];
+
+export const SCOPE_LABEL: Record<LocationScope, string> = {
+  india: "India",
+  "remote-india": "Remote — open to India",
+  global: "Global",
+  all: "All locations",
+};
+
+/** Shown beneath each option, so the strictness is visible, not surprising. */
+export const SCOPE_HINT: Record<LocationScope, string> = {
+  india: "Based in India",
+  "remote-india": "Remote roles that name India themselves",
+  // An unresolved country is not evidence of being outside India, so those
+  // listings sit under "All locations" rather than being swept in here.
+  global: "Outside India, where the country is known",
+  all: "No location restriction",
+};
+
 export interface Filters {
   q: string;
   types: string[];
@@ -18,6 +53,15 @@ export interface Filters {
   roleCategories: string[];
   /** Exact country names, e.g. ["India"]. */
   countries: string[];
+  /**
+   * Coarse India-first location scope: "", "india", "remote-india",
+   * "global" or "all".
+   *
+   * Distinct from `countries`, which matches the parsed country exactly.
+   * This also expresses "remote, and the employer named India", which no
+   * country value can — a remote listing has no country of its own.
+   */
+  scope: string;
   location: string;
   /** Company *slug*, not its display name — the API filters on slug. */
   company: string;
@@ -42,6 +86,7 @@ export const EMPTY_FILTERS: Filters = {
   modes: [],
   roleCategories: [],
   countries: [],
+  scope: "",
   location: "",
   company: "",
   skills: [],
@@ -66,6 +111,7 @@ const KEYS = {
   modes: "mode",
   roleCategories: "role",
   countries: "country",
+  scope: "scope",
   location: "loc",
   company: "company",
   skills: "skills",
@@ -102,6 +148,7 @@ export function parseFilters(params: URLSearchParams): Filters {
     modes: list(params, KEYS.modes),
     roleCategories: list(params, KEYS.roleCategories),
     countries: list(params, KEYS.countries),
+    scope: params.get(KEYS.scope) ?? "",
     location: params.get(KEYS.location) ?? "",
     company: params.get(KEYS.company) ?? "",
     skills: list(params, KEYS.skills),
@@ -135,6 +182,8 @@ export function serializeFilters(f: Filters): string {
   if (f.roleCategories.length)
     p.set(KEYS.roleCategories, f.roleCategories.join(","));
   if (f.countries.length) p.set(KEYS.countries, f.countries.join(","));
+  // "all" is the default breadth, so it is left out of the URL.
+  if (f.scope && f.scope !== "all") p.set(KEYS.scope, f.scope);
   if (f.skills.length) p.set(KEYS.skills, f.skills.join(","));
   if (f.batches.length) p.set(KEYS.batches, f.batches.join(","));
   if (f.degrees.length) p.set(KEYS.degrees, f.degrees.join(","));
@@ -166,6 +215,7 @@ export function countActiveFilters(f: Filters): number {
   n += f.modes.length;
   n += f.roleCategories.length;
   n += f.countries.length;
+  if (f.scope && f.scope !== "all") n++;
   n += f.skills.length;
   n += f.batches.length;
   n += f.degrees.length;

@@ -32,6 +32,7 @@ import {
 } from "@/lib/api";
 import { categoryForType } from "@/lib/categories";
 import { toModeKey, toTypeKey } from "@/lib/enums";
+import { scriptLabel } from "@/lib/script";
 import { MODE_LABEL, TYPE_META } from "@/lib/taxonomy";
 import { cn } from "@/lib/utils";
 
@@ -72,6 +73,7 @@ export function JobCard({ job }: { job: JobCardData }) {
   const whoCanApply = describeWhoCanApply(job.eligibility, job.experienceLevel);
   const category = categoryForType(job.type);
   const mode = toModeKey(job.mode);
+  const script = scriptLabel(job.title);
 
   async function onSave() {
     // Sends a signed-out visitor to login carrying this page as the return
@@ -127,7 +129,16 @@ export function JobCard({ job }: { job: JobCardData }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
             <div className="min-w-0">
-              <h3 className="text-[15.5px] font-semibold leading-snug text-foreground">
+              {/*
+                `dir="auto"` so a title in a right-to-left script renders in
+                its own direction. The browser decides from the first strong
+                character, which is a defined rule rather than a guess about
+                the language.
+              */}
+              <h3
+                dir="auto"
+                className="text-[15.5px] font-semibold leading-snug text-foreground"
+              >
                 <Link
                   href={`/opportunities/${job.id}`}
                   className="outline-none after:absolute after:inset-0 after:content-[''] focus-visible:underline"
@@ -178,6 +189,23 @@ export function JobCard({ job }: { job: JobCardData }) {
             {mode && (
               <span className="rounded-full border border-line bg-foreground/[0.04] px-2.5 py-0.5 text-[11.5px] text-muted">
                 {MODE_LABEL[mode]}
+              </span>
+            )}
+
+            {/*
+              The employer published this title in another writing system.
+              The title above is shown exactly as they wrote it — we have no
+              translation, and inventing an English one would be inventing a
+              job title. This badge names the script, which the characters
+              decide; it does not claim to name the language, which they do
+              not.
+            */}
+            {script && (
+              <span
+                className="rounded-full border border-line bg-foreground/[0.04] px-2.5 py-0.5 text-[11.5px] text-muted-2"
+                title="Posted by the employer in this writing system. The title is shown unchanged — we do not translate listings."
+              >
+                {script}
               </span>
             )}
 

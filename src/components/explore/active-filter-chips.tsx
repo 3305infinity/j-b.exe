@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 
 import { useFilters } from "@/hooks/use-filters";
 import type { Facets } from "@/lib/api";
+import { SCOPE_LABEL, type LocationScope } from "@/lib/explore-filters";
 import {
   toExperienceKey,
   toModeKey,
@@ -91,6 +92,16 @@ export function ActiveFilterChips({ facets }: { facets?: Facets }) {
       clear: () => toggleValue("roleCategories", c),
     });
   });
+
+  // Clearing the scope chip returns to "all locations", which is the
+  // absence of a restriction rather than a fourth choice.
+  if (filters.scope && filters.scope !== "all")
+    chips.push({
+      key: "scope",
+      label:
+        SCOPE_LABEL[filters.scope as LocationScope] ?? filters.scope,
+      clear: () => setFilters({ scope: "" }),
+    });
 
   filters.countries.forEach((c) =>
     chips.push({

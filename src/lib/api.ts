@@ -184,6 +184,8 @@ export interface Facets {
   companies: { slug: string; name: string; count: number }[];
   locations: string[];
   countries: { value: string; count: number }[];
+  /** One entry per location scope except "all", counted via the real clause. */
+  scopes?: { value: string; count: number }[];
   sources: { value: string; count: number }[];
 }
 

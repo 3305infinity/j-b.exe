@@ -1,4 +1,10 @@
+import { LOCATION_SCOPES, type LocationScope } from "@/lib/explore-filters";
 import type { CatalogQuery } from "@/server/catalog/types";
+
+// The scope vocabulary is defined once, in the module the browser also
+// imports, so the URL the client writes is always one the server parses.
+export { LOCATION_SCOPES, SCOPE_LABEL } from "@/lib/explore-filters";
+export type { LocationScope } from "@/lib/explore-filters";
 
 /**
  * The Explore filter set, parsed from URL search params.
@@ -19,6 +25,18 @@ export interface ExploreFilters extends CatalogQuery {
    * would match "Indiana".
    */
   countries?: string[];
+  /**
+   * India-first location scope, coarser than a country filter.
+   *
+   *  - `india`        — based in India
+   *  - `remote-india` — remote **and** the employer named India
+   *  - `global`       — outside India
+   *  - `all`          — no location restriction
+   *
+   * `remote-india` never infers from the word "remote" alone; see the
+   * clause in `./where` for why that distinction is load-bearing.
+   */
+  scope?: LocationScope;
   roleCategories?: string[];
   gradBatches?: number[];
   degrees?: string[];
@@ -78,6 +96,14 @@ export function parseExploreFilters(params: URLSearchParams): ExploreFilters {
     location: params.get("loc")?.trim() || undefined,
     roleCategories: list(params, "role"),
     countries: list(params, "country"),
+    scope: (() => {
+      const raw = params.get("scope")?.trim();
+      // An unrecognised scope is dropped rather than guessed at — a typo in
+      // a shared URL should widen the results, not silently narrow them.
+      return raw && (LOCATION_SCOPES as readonly string[]).includes(raw)
+        ? (raw as LocationScope)
+        : undefined;
+    })(),
     gradBatches: batches && batches.length > 0 ? batches : undefined,
     degrees: list(params, "degree"),
     branches: list(params, "branch"),
@@ -102,6 +128,8 @@ export function countActiveFilters(f: ExploreFilters): number {
   n += f.modes?.length ?? 0;
   n += f.roleCategories?.length ?? 0;
   n += f.countries?.length ?? 0;
+  // "All locations" is the absence of a restriction, so it is not a filter.
+  if (f.scope && f.scope !== "all") n++;
   n += f.requiredSkillIds?.length ?? 0;
   n += f.gradBatches?.length ?? 0;
   n += f.degrees?.length ?? 0;

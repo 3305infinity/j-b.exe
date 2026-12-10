@@ -16,6 +16,7 @@ import {
   type JobCard,
 } from "@/lib/api";
 import { toModeKey, toTypeKey } from "@/lib/enums";
+import { scriptLabel } from "@/lib/script";
 import { MODE_LABEL, TYPE_META } from "@/lib/taxonomy";
 import { cn } from "@/lib/utils";
 
@@ -67,6 +68,7 @@ export function OpportunityCard({
   const deadline = describeDeadline(job.deadline);
   const posted = describePosted(job.postedAt);
   const pay = describeCompensation(job.compensation);
+  const script = scriptLabel(job.title);
 
   async function onSave() {
     if (!ensureSignedIn()) return;
@@ -92,7 +94,10 @@ export function OpportunityCard({
         <OrgMark mark={job.companyMark} className="size-11" />
 
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[15px] font-semibold leading-snug text-foreground">
+          <h3
+            dir="auto"
+            className="truncate text-[15px] font-semibold leading-snug text-foreground"
+          >
             <Link
               href={`/opportunities/${job.id}`}
               className="outline-none after:absolute after:inset-0 after:content-[''] focus-visible:underline"
@@ -128,6 +133,17 @@ export function OpportunityCard({
           <Badge variant="brand">
             {Icon && <Icon />}
             {meta.label}
+          </Badge>
+        )}
+        {/*
+          Shown unchanged, and labelled rather than translated — see
+          `@/lib/script`. Naming the script is a fact about the characters;
+          naming the language would be a guess, and an English title we
+          invented would be a fabricated job title.
+        */}
+        {script && (
+          <Badge title="Posted by the employer in this writing system. The title is shown unchanged — we do not translate listings.">
+            {script}
           </Badge>
         )}
         {/* Only skills the employer actually asked for. */}
