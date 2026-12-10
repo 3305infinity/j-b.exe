@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import useSWR from "swr";
+import { Search } from "lucide-react";
 
 import { CrowdCanvas } from "@/components/ui/crowd-canvas";
 import { fetcher } from "@/lib/api";
@@ -66,15 +67,16 @@ export function CrowdSection() {
     <section className="relative overflow-hidden border-t border-line">
       <div className="relative mx-auto max-w-[1180px] px-5 pb-0 pt-20 sm:pt-24">
         <div className="max-w-[760px]">
-          <span className="inline-flex items-center gap-2.5 text-[11.5px] font-semibold uppercase tracking-[0.18em] text-muted-2">
-            <span aria-hidden="true" className="h-px w-6 bg-line-strong" />
+          {/* Same pill as the hero. */}
+          <span className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-foreground/[0.04] px-3.5 py-1.5 text-[13px] text-muted">
+            <Search className="size-3.5 text-brand-sky" />
             The actual problem
           </span>
 
           <h2 className="mt-3 font-display text-[clamp(32px,4.6vw,58px)] leading-[1.04] tracking-[-0.02em] text-foreground">
             The opportunity you wanted was posted.
             <br />
-            <em className="italic text-brand-sky">You just never saw it.</em>
+            <em className="text-gradient-brand italic">You just never saw it.</em>
           </h2>
 
           <p className="mt-5 max-w-[620px] text-[15.5px] leading-relaxed text-muted">
@@ -124,18 +126,33 @@ export function CrowdSection() {
         </p>
       </div>
 
-      {/*
-        The crowd sits at the foot of the section, walking along the
-        boundary into the next one. Fixed height rather than viewport
-        units so it does not swallow a phone screen.
-      */}
-      <div className="relative mt-12 h-[260px] w-full sm:h-[340px]">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 z-10 h-24 bg-gradient-to-b from-background to-transparent"
-        />
-        <CrowdCanvas className="absolute bottom-0 h-full w-full opacity-[0.82] dark:opacity-60 dark:invert" />
-      </div>
+      <div className="h-20" />
     </section>
+  );
+}
+
+/**
+ * The crowd, as the floor of the page.
+ *
+ * It used to sit in the middle of this section, and a block of people
+ * walking through the centre of a page reads as a widget someone dropped
+ * in. At the foot, directly above the footer, it is the ground everything
+ * else has been standing on — which is both the better composition and
+ * the way the original sample uses it.
+ *
+ * Exported separately from the section above so the page can place the
+ * argument near the top and the illustration at the bottom.
+ */
+export function CrowdBand() {
+  return (
+    <div
+      aria-hidden="true"
+      className="relative h-[220px] w-full overflow-hidden border-t border-line sm:h-[300px]"
+    >
+      {/* Fades the figures up out of the page rather than parking them on
+          a visible edge. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-28 bg-gradient-to-b from-background to-transparent" />
+      <CrowdCanvas className="absolute bottom-0 h-full w-full opacity-[0.8] dark:opacity-[0.55] dark:invert" />
+    </div>
   );
 }

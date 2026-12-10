@@ -26,16 +26,14 @@ export function SectionHeading({
       )}
     >
       {/*
-        A rule and a word, not a pill. The bordered capsule on every
-        heading was the single most template-looking thing on the page —
-        it is the shape every generated landing section wears.
+        Identical to the hero's eyebrow — same pill, same neutral border,
+        same muted text, same brand-sky icon. The page reads as one thing
+        only if its parts agree, and the hero is the part that was right.
+        (An earlier pass replaced this with a rule-and-caps treatment,
+        which looked fine on its own and wrong directly under the hero.)
       */}
-      <span className="inline-flex items-center gap-2.5 text-[11.5px] font-semibold uppercase tracking-[0.18em] text-muted-2">
-        {Icon ? (
-          <Icon className="size-3.5 text-brand-sky" />
-        ) : (
-          <span aria-hidden="true" className="h-px w-6 bg-line-strong" />
-        )}
+      <span className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-foreground/[0.04] px-3.5 py-1.5 text-[13px] text-muted">
+        {Icon && <Icon className="size-3.5 text-brand-sky" />}
         {eyebrow}
       </span>
 

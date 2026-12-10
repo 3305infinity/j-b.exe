@@ -59,7 +59,7 @@ export function ProgressSection() {
               title={
                 <>
                   Rejection is loud.{" "}
-                  <em className="italic text-brand-sky">Progress is quiet.</em>
+                  <em className="text-gradient-brand italic">Progress is quiet.</em>
                 </>
               }
               description="J*B Finder keeps a running record of the quiet part — so a slow week reads as a slow week, not as failure."

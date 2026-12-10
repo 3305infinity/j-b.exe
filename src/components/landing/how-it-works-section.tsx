@@ -155,8 +155,9 @@ export function HowItWorksSection() {
             className="animate-pop relative rounded-xl border border-line bg-surface p-7 sm:p-9"
           >
             <div className="relative">
-              <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.16em] text-brand-sky">
-                <StepIcon className="size-3.5" />
+              {/* Same pill as the hero and the section headings. */}
+              <span className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-foreground/[0.04] px-3.5 py-1.5 text-[13px] text-muted">
+                <StepIcon className="size-3.5 text-brand-sky" />
                 {step.label}
               </span>
 

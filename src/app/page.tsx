@@ -1,5 +1,5 @@
 import { CategoriesSection } from "@/components/landing/categories-section";
-import { CrowdSection } from "@/components/landing/crowd-section";
+import { CrowdBand, CrowdSection } from "@/components/landing/crowd-section";
 import { ExploreSection } from "@/components/landing/explore-section";
 import { HowItWorksSection } from "@/components/landing/how-it-works-section";
 import { ProgressSection } from "@/components/landing/progress-section";
@@ -15,15 +15,21 @@ export default function LandingPage() {
       <main id="top" className="flex-1">
         <HeroSection />
         {/*
-          The crowd goes second, straight after the hero: it states the
-          problem before the page starts showing solutions, and it is the
-          thing that makes this page look like somebody made it.
+          The argument goes second, straight after the hero: state the
+          problem before the page starts showing solutions.
         */}
         <CrowdSection />
         <ExploreSection />
         <CategoriesSection />
         <HowItWorksSection />
         <ProgressSection />
+        {/*
+          The crowd is the last thing on the page, running the full width
+          into the footer — the ground everything above has been standing
+          on, rather than a block of people walking through the middle of
+          it.
+        */}
+        <CrowdBand />
       </main>
 
       <SiteFooter />

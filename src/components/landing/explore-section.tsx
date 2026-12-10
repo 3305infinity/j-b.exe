@@ -79,12 +79,12 @@ export function ExploreSection() {
               indiaFirst ? (
                 <>
                   Recently added{" "}
-                  <em className="italic text-brand-sky">in India</em>
+                  <em className="text-gradient-brand italic">in India</em>
                 </>
               ) : (
                 <>
                   Recently added and{" "}
-                  <em className="italic text-brand-sky">closing soon</em>
+                  <em className="text-gradient-brand italic">closing soon</em>
                 </>
               )
             }

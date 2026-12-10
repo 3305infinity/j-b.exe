@@ -35,7 +35,7 @@ export function CategoriesSection() {
           title={
             <>
               Every kind of opportunity,{" "}
-              <em className="italic text-brand-sky">one place</em>
+              <em className="text-gradient-brand italic">one place</em>
             </>
           }
           description="Career growth isn't only job boards. J*B Finder tracks the contests, grants and programs that actually move a student's résumé forward."
