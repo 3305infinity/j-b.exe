@@ -129,7 +129,7 @@ export interface CatalogQuery {
   lifecycles?: CatalogLifecycle[];
   /** Only jobs whose extraction has finished. */
   extractedOnly?: boolean;
-  sort?: "recent" | "deadline" | "title";
+  sort?: "recent" | "deadline" | "title" | "relevance";
 }
 
 export interface CatalogPage {

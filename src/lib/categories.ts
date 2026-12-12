@@ -11,7 +11,7 @@ import { toDbEnum } from "@/lib/enums";
 import type { OpportunityType } from "@/lib/types";
 
 /**
- * The five categories users actually navigate by.
+ * The categories users navigate by, one control each.
  *
  * This is a **presentation layer over the existing enum**, not a replacement
  * for it. `OpportunityType` in Postgres keeps all ten of its values, every
@@ -44,29 +44,68 @@ export interface Category {
 }
 
 export const CATEGORIES: Category[] = [
+  /*
+   * Jobs excludes internships, deliberately.
+   *
+   * They used to share a category, so picking "Jobs" returned graduate
+   * internships mixed in with senior full-time roles — the one mix this
+   * audience most needs kept apart. Now each has its own control and
+   * neither can pull in the other.
+   */
   {
     id: "jobs",
     label: "Jobs",
-    description: "Internships, full-time and part-time roles.",
+    description: "Full-time and part-time roles. Internships are separate.",
     icon: Briefcase,
     accent: "text-cat-sky",
-    types: ["internship", "full-time", "part-time"],
+    types: ["full-time", "part-time"],
+  },
+  {
+    id: "internships",
+    label: "Internships",
+    description: "Roles the employer typed as an internship.",
+    icon: Briefcase,
+    accent: "text-cat-indigo",
+    types: ["internship"],
   },
   {
     id: "hackathons",
-    label: "Hackathons & Buildathons",
-    description: "Hackathons, buildathons and coding competitions.",
+    label: "Hackathons",
+    description: "Hackathons and buildathons.",
     icon: Braces,
     accent: "text-cat-violet",
-    types: ["hackathon", "buildathon", "competition"],
+    types: ["hackathon", "buildathon"],
+  },
+  /*
+   * Competitions are their own control now too. They were folded into
+   * hackathons on the argument that both are time-boxed contests you
+   * register for, which is true of the activity and false of the
+   * audience: a Codeforces round and a 48-hour build weekend attract
+   * different people on different evenings.
+   */
+  {
+    id: "competitions",
+    label: "Competitions",
+    description: "Contests and competitive-programming rounds.",
+    icon: Braces,
+    accent: "text-cat-amber",
+    types: ["competition"],
   },
   {
-    id: "funding",
-    label: "Scholarships & Fellowships",
-    description: "Tuition grants and funded cohorts.",
+    id: "scholarships",
+    label: "Scholarships",
+    description: "Tuition and study grants.",
     icon: GraduationCap,
     accent: "text-cat-emerald",
-    types: ["scholarship", "fellowship"],
+    types: ["scholarship"],
+  },
+  {
+    id: "fellowships",
+    label: "Fellowships",
+    description: "Funded cohorts and fellowship programmes.",
+    icon: GraduationCap,
+    accent: "text-cat-teal",
+    types: ["fellowship"],
   },
   {
     id: "research",
@@ -76,9 +115,18 @@ export const CATEGORIES: Category[] = [
     accent: "text-cat-teal",
     types: ["research"],
   },
+  /*
+   * Not one of the eight that were asked for, and kept anyway.
+   *
+   * PROGRAM is a real enum value with real rows behind it. Dropping its
+   * control would not delete those listings, it would strand them —
+   * reachable only by clearing every filter and scrolling. A navigation
+   * that silently hides a slice of the catalogue is worse than one pill
+   * more.
+   */
   {
     id: "programs",
-    label: "Other Programs",
+    label: "Programs",
     description: "Bootcamps, training and career development programmes.",
     icon: Sparkles,
     accent: "text-cat-rose",

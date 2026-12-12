@@ -73,16 +73,44 @@ export async function searchIds(
 
   const like = `%${trimmed}%`;
 
+  /*
+   * Ranked in the order a reader expects: title, then company, then the
+   * rest of the vector (skills, location, description).
+   *
+   * `ts_rank` alone did not give that. It returns values in roughly the
+   * 0.0–0.3 band, so the flat +0.5 a company match used to add swamped
+   * it — searching "stripe" put every job *at* Stripe above a job
+   * literally titled "Stripe Integration Engineer". The bands below are
+   * spaced an order of magnitude apart so each tier dominates the one
+   * under it rather than competing with it:
+   *
+   *   2.0  the title is exactly the query
+   *   1.0  the title contains the query
+   *   0.5  the company name contains it
+   *   0.0  matched only through the vector — skills, location, body text
+   *
+   * `ts_rank` still orders within a tier, which is what sorts two
+   * description-only matches sensibly.
+   *
+   * The tie-break ends on `o.id` so the order is total. Without it two
+   * rows sharing a rank and a date could come back in either order
+   * between requests, which makes page 2 of a paginated search drop or
+   * repeat a row for no visible reason.
+   */
   const rows = await db.$queryRaw<{ id: string; rank: number }[]>`
     SELECT
       o.id,
       ts_rank(o."searchVector", q)
+        + CASE WHEN o.title ILIKE ${trimmed} THEN 2.0 ELSE 0 END
+        + CASE WHEN o.title ILIKE ${like} THEN 1.0 ELSE 0 END
         + CASE WHEN c.name ILIKE ${like} THEN 0.5 ELSE 0 END AS rank
     FROM "Opportunity" o
     JOIN "Company" c ON c.id = o."companyId",
          websearch_to_tsquery('english', ${trimmed}) q
-    WHERE o."searchVector" @@ q OR c.name ILIKE ${like}
-    ORDER BY rank DESC, o."lastSeenAt" DESC
+    WHERE o."searchVector" @@ q
+       OR c.name ILIKE ${like}
+       OR o.title ILIKE ${like}
+    ORDER BY rank DESC, o."postedAt" DESC NULLS LAST, o.id
     LIMIT ${SEARCH_ID_LIMIT}
   `;
 

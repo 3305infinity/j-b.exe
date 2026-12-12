@@ -70,6 +70,22 @@ export function ExploreClient() {
   const [limit, setLimit] = React.useState(PAGE_SIZE);
   const [sheetOpen, setSheetOpen] = React.useState(false);
 
+  const hasQuery = filters.q.trim().length > 0;
+
+  /*
+   * Clearing the search must not strand the sort on `relevance`.
+   *
+   * The server needs a query to rank against and falls back to `recent`
+   * without one, so leaving "Most relevant" selected would show a sort
+   * that is not the sort in effect. This puts the control back in step
+   * with what the results are actually ordered by.
+   */
+  React.useEffect(() => {
+    if (!hasQuery && filters.sort === "relevance") {
+      setFilters({ sort: "recent" });
+    }
+  }, [hasQuery, filters.sort, setFilters]);
+
   // Collapse back to the first page whenever the query changes, so "show more"
   // never carries an old page count into a new search.
   useResetOnChange(queryString, () => setLimit(PAGE_SIZE));
@@ -134,6 +150,14 @@ export function ExploreClient() {
             aria-label="Sort results"
             className="h-11 w-full sm:w-[180px]"
           >
+            {/*
+              Only with something to be relevant to. Ranking an unfiltered
+              catalogue by relevance is meaningless, so the option is not
+              offered — and the effect below returns anyone already on it
+              to `recent` when they clear the search, rather than leaving
+              a selected sort the server quietly ignores.
+            */}
+            {hasQuery && <option value="relevance">Most relevant</option>}
             {/*
               "Recently seen" described an older ordering by `lastSeenAt`
               — when our crawler last saw the posting, which says nothing

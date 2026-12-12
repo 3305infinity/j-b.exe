@@ -43,13 +43,22 @@ export async function searchExplore(
   const offset = filters.offset ?? 0;
 
   /**
-   * With a query and no explicit sort, relevance wins.
+   * With a query, relevance wins — by default, and now by request.
+   *
+   * `sort=relevance` is accepted explicitly so the option can appear in
+   * the sort control and be returned to after sorting by deadline. It
+   * still requires a query: ranking against nothing is not a thing, so
+   * without `matches` this falls through to the ordinary orderings
+   * rather than producing an arbitrary one.
    *
    * Prisma cannot order by `ts_rank`, so those rows are fetched unordered
-   * and re-sorted in memory against the ranks the search already returned.
-   * That is bounded by SEARCH_ID_LIMIT, so it stays cheap.
+   * and re-sorted in memory against the ranks the search already returned
+   * — ranks computed over the whole matching set in SQL, not over the
+   * page. That is bounded by SEARCH_ID_LIMIT, so it stays cheap.
    */
-  const rankSorted = Boolean(matches) && !filters.sort;
+  const rankSorted =
+    Boolean(matches) &&
+    (!filters.sort || filters.sort === "relevance");
 
   /**
    * The default, unfiltered view interleaves companies.

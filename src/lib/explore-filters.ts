@@ -77,7 +77,16 @@ export interface Filters {
   postedWithinDays: number | null;
   noExperienceOnly: boolean;
   paidOnly: boolean;
-  sort: "recent" | "deadline" | "title";
+  /**
+   * `relevance` only means anything alongside a query.
+   *
+   * It was already the implicit ordering when someone searched and had
+   * not chosen a sort; naming it lets them come back to it after sorting
+   * by deadline without clearing the search. With no query there is
+   * nothing to be relevant to, so the option is not offered and the
+   * server falls back to `recent`.
+   */
+  sort: "recent" | "deadline" | "title" | "relevance";
 }
 
 export const EMPTY_FILTERS: Filters = {

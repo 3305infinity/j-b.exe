@@ -89,7 +89,12 @@ export function parseExploreFilters(params: URLSearchParams): ExploreFilters {
     companySlug: params.get("company")?.trim() || undefined,
     requiredSkillIds: list(params, "skills"),
     sort:
-      (params.get("sort") as "recent" | "deadline" | "title" | null) ??
+      (params.get("sort") as
+        | "recent"
+        | "deadline"
+        | "title"
+        | "relevance"
+        | null) ??
       undefined,
     extractedOnly: params.get("extractedOnly") === "true",
 
