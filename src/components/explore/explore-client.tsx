@@ -14,7 +14,6 @@ import { ActiveFilterChips } from "@/components/explore/active-filter-chips";
 import { FilterPanel } from "@/components/explore/filter-panel";
 import { CategoryNav } from "@/components/explore/category-nav";
 import { JobCard } from "@/components/explore/job-card";
-import { ExploreSections } from "@/components/explore/sections";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogTitle, SheetContent } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/input";
@@ -98,11 +97,13 @@ export function ExploreClient() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        icon={Compass}
-        title="Discover"
-        description="Everything here was collected from a real source and links back to the original posting. Filters run on the server, and the URL updates so any search can be shared."
-      />
+      {/*
+        The provenance note that used to sit here was true and in the
+        way — two sentences of methodology above a search box, on every
+        visit. It belongs on /sources, which is linked from the footer
+        and says the same thing at length.
+      */}
+      <PageHeader icon={Compass} title="Discover opportunities" />
 
       {/* Search + sort */}
       <div className="flex flex-col gap-3 sm:flex-row">
@@ -133,7 +134,14 @@ export function ExploreClient() {
             aria-label="Sort results"
             className="h-11 w-full sm:w-[180px]"
           >
-            <option value="recent">Recently seen</option>
+            {/*
+              "Recently seen" described an older ordering by `lastSeenAt`
+              — when our crawler last saw the posting, which says nothing
+              a reader cares about and let a years-old listing sit at the
+              top. It now orders by the employer's own `postedAt`, so the
+              label says so.
+            */}
+            <option value="recent">Recently posted</option>
             <option value="deadline">Closing soonest</option>
             <option value="title">Title A–Z</option>
           </Select>
@@ -144,12 +152,17 @@ export function ExploreClient() {
       <CategoryNav facets={data?.facets} />
 
       {/*
-        Shelves only on the unfiltered view. Once someone has typed a query
-        or set a filter they have told us what they want, and pushing
-        curated rows above their results is just noise in the way.
-      */}
-      {activeCount === 0 && <ExploreSections className="pt-2" />}
+        The curated shelves used to sit here, on the unfiltered view: ten
+        horizontal carousels, each with its own scroll bar, its own "See
+        all", and four clipped cards. They pushed the actual catalogue a
+        full screen-height down the page, so the default answer to "show
+        me opportunities" was "scroll".
 
+        They are gone. One vertical list, below, is the page. Everything
+        the shelves offered — India first, internships, closing soon — is
+        a filter, and filters live in the URL, so those views are still
+        reachable and now shareable.
+      */}
       <div className="grid gap-6 lg:grid-cols-[272px_1fr]">
         {/* Desktop filters */}
         <aside className="hidden lg:block">

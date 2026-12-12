@@ -246,38 +246,45 @@ export function JobCard({ job }: { job: JobCardData }) {
               )}
             </Meta>
 
-            <Meta
-              icon={Wallet}
-              className={cn(
-                pay.tone === "unknown" && "text-muted-2",
-                pay.tone === "unpaid" && "text-warn",
-              )}
-            >
-              <span title={pay.detail ?? undefined}>{pay.label}</span>
-            </Meta>
+            {/*
+              Pay, deadline and posting date appear when the employer gave
+              them, and are absent when it did not.
 
-            {deadline ? (
+              All three used to print a sentence explaining the absence —
+              "Not specified by employer", "No deadline specified by
+              employer", "Posting date not provided". Most listings state
+              none of the three, so most cards carried three lines of
+              apology and no facts, and the rows that did have a figure
+              were buried among them.
+
+              Nothing is invented to fill the gap: a missing stipend is
+              still missing, and the listing page still explains the
+              difference between "no deadline" and "none stated". The
+              card just stops narrating it.
+            */}
+            {pay.tone !== "unknown" && (
+              <Meta
+                icon={Wallet}
+                className={cn(pay.tone === "unpaid" && "text-warn")}
+              >
+                <span title={pay.detail ?? undefined}>{pay.label}</span>
+              </Meta>
+            )}
+
+            {deadline && (
               <Meta
                 icon={Clock}
                 className={deadline.urgent ? "font-medium text-warn" : undefined}
               >
                 {deadline.label}
               </Meta>
-            ) : (
-              <Meta icon={Clock} className="text-muted-2">
-                No deadline specified by employer
-              </Meta>
             )}
 
             {/*
-              `postedAt` is the employer's own date, taken from the source
-              feed. It is never backfilled from createdAt or firstSeenAt —
-              when the source did not give one, that absence is shown rather
-              than dressed up as a posting date.
+              The employer's own date from the source feed, never
+              backfilled from createdAt or firstSeenAt.
             */}
-            <Meta icon={Radio} className={posted ? undefined : "text-muted-2"}>
-              {posted ?? "Posting date not provided"}
-            </Meta>
+            {posted && <Meta icon={Radio}>{posted}</Meta>}
 
             {/* Only when it warrants attention — a tick on every card is noise. */}
             {job.freshness.state !== "fresh" && (
