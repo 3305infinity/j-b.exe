@@ -72,6 +72,37 @@ export const COVERAGE_MEANING: Record<CoverageStatus, string> = {
  * logged-in accounts.
  */
 const AUTHORIZATION_BLOCKED = new Set([
+  /*
+   * Moved here from UNBUILT on 2026-12-11, after checking rather than
+   * assuming. The earlier note said HiringCafe was merely unwritten; it
+   * is not. Its robots.txt explicitly Allows /job/, /jobs/ and
+   * /terms-and-conditions, and publishes six sitemaps — but the server
+   * answers 403 to an honestly-identified client on those same allowed
+   * paths, including the terms page itself. So the terms cannot be read,
+   * and reaching the content would mean presenting as a browser, which
+   * is working around a technical access control rather than honouring
+   * a published one.
+   *
+   * The alternative route is better anyway and needs no permission from
+   * them: HiringCafe aggregates employers' own ATS boards, and those
+   * boards are already reachable directly through the Greenhouse,
+   * Ashby, Lever and SmartRecruiters connectors.
+   */
+  "hiringcafe",
+  /*
+   * Unstop is the closest thing to a solved problem in this list, and
+   * still not solved. Its robots.txt explicitly Allows /api/public/*,
+   * and those endpoints do return real hackathon, internship and job
+   * JSON unauthenticated. Against that: its bundle ships a blocklist of
+   * automated clients (curl, axios, wget, Apache-HttpClient), and its
+   * legal pages are JS- and cookie-gated, so the terms that would settle
+   * the question cannot be read at all.
+   *
+   * Permission that cannot be verified is not permission. This is the
+   * single highest-value source for Indian student opportunities, so the
+   * action is to ask Unstop in writing, citing their own robots.txt —
+   * not to find a user-agent that gets through.
+   */
   "unstop",
   "hackerearth",
   "hackerrank",
@@ -96,7 +127,7 @@ const AUTHORIZATION_BLOCKED = new Set([
  * placeholder — a source added to the catalog without being classified here
  * fails the build rather than quietly defaulting to the flattering answer.
  */
-const UNBUILT = new Set(["hiringcafe", "freshersworld"]);
+const UNBUILT = new Set(["freshersworld"]);
 
 {
   const placeholders = SOURCE_CATALOG.filter((s) => s.kind === "PLACEHOLDER");

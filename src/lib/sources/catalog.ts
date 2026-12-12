@@ -302,6 +302,25 @@ const PLATFORMS: SourceMeta[] = [
     docsUrl: "https://devfolio.co/hackathons",
   },
   {
+    id: "topcoder",
+    label: "Topcoder",
+    kind: "PUBLIC_API",
+    // Paid design, development and data-science challenges. A different
+    // thing again from a Codeforces round or a weekend hackathon, and the
+    // only one of the three that pays.
+    defaultOpportunityType: "COMPETITION",
+    group: "platform",
+    enabledByDefault: true,
+    // Few challenges open at once and they run for days, so polling
+    // harder than this would buy nothing.
+    defaultSyncIntervalMinutes: 360,
+    minRequestIntervalMs: 2000,
+    accessRequirement: null,
+    complianceNote:
+      "Public unauthenticated reads on api.topcoder.com/v6/challenges, confirmed against the live service (the widely documented v5 path now 404s). Only GETs are made; writes would need an Auth0 token and none are attempted. Listings link back to the challenge on Topcoder.",
+    docsUrl: "https://github.com/topcoder-platform/challenge-api-v6",
+  },
+  {
     id: "codeforces",
     label: "Codeforces",
     kind: "PUBLIC_API",

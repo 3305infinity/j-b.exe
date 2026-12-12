@@ -7,6 +7,7 @@ import { arbeitnowConnector } from "@/server/ingestion/connectors/arbeitnow";
 import { hnHiringConnector } from "@/server/ingestion/connectors/hnhiring";
 import { jobicyConnector } from "@/server/ingestion/connectors/jobicy";
 import { remotiveConnector } from "@/server/ingestion/connectors/remotive";
+import { topcoderConnector } from "@/server/ingestion/connectors/topcoder";
 import { greenhouseConnector } from "@/server/ingestion/connectors/greenhouse";
 import { leverConnector } from "@/server/ingestion/connectors/lever";
 import { placeholderConnectors } from "@/server/ingestion/connectors/placeholder";
@@ -35,6 +36,10 @@ const IMPLEMENTED: JobConnector[] = [
   // Competitive programming, which the hackathon platforms do not carry:
   // COMPETITION was at zero while HACKATHON had 73.
   codeforcesConnector,
+  // Paid challenges, open worldwide. Adds few listings — Topcoder is a
+  // smaller platform than it was — but they are of a kind nothing else
+  // here carries.
+  topcoderConnector,
   // Remote-first jobs, which the company-by-company ATS boards reach only
   // by accident.
   remotiveConnector,
