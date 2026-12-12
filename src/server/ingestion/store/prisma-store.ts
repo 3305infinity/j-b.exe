@@ -612,20 +612,47 @@ export class PrismaIngestionStore implements IngestionStore {
     return rows.map(toSyncRun);
   }
 
+  /**
+   * Writes one line to the run log.
+   *
+   * Failures here are swallowed on purpose. Logging is how the pipeline
+   * describes its work; it must never be able to end that work. The
+   * writes it guards are already retried and idempotent on
+   * (source, external id), so losing a log line costs a line — whereas
+   * letting this throw costs the run.
+   *
+   * That is not hypothetical. A sync of every registered source got five
+   * sources in, hit a dropped Supabase pooler connection while recording
+   * a *warning*, and aborted: greenhouse's 56 boards and every source
+   * after it alphabetically never ran, and the one visible symptom was a
+   * stack trace pointing at `syncLogEntry.create`. The listing writes
+   * themselves had survived the same drop by retrying.
+   *
+   * The failure still surfaces on stderr, so a database that has gone
+   * away entirely is not silent — it is just not fatal.
+   */
   async log(
     runId: string,
     level: string,
     message: string,
     context?: Record<string, unknown>,
   ): Promise<void> {
-    await this.db.syncLogEntry.create({
-      data: {
-        syncRunId: runId,
-        level,
-        message,
-        context: (context ?? undefined) as Prisma.InputJsonValue | undefined,
-      },
-    });
+    try {
+      await this.db.syncLogEntry.create({
+        data: {
+          syncRunId: runId,
+          level,
+          message,
+          context: (context ?? undefined) as Prisma.InputJsonValue | undefined,
+        },
+      });
+    } catch (error) {
+      console.warn(
+        `[ingestion] run ${runId}: log line dropped (${level}: ${message}) — ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /* ------------------------------ discovery ------------------------------ */

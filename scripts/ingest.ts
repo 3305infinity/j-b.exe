@@ -227,6 +227,17 @@ async function main() {
           .map((s) => s.id);
 
     let synced = 0;
+    /*
+     * Sources whose sync threw outright, kept so the run can carry on.
+     *
+     * Without this, one source taking the process down meant every source
+     * after it in the list was silently never attempted — and the summary
+     * line at the end never printed at all, so there was nothing to say
+     * which ones those were. A whole-catalogue sync is long enough that a
+     * single dropped connection somewhere in the middle is normal; it
+     * should cost that source, not the remainder of the alphabet.
+     */
+    const failed: { sourceId: string; reason: string }[] = [];
 
     for (const sourceId of sourceIds) {
       const boards = await store.listBoards(sourceId);
@@ -242,27 +253,47 @@ async function main() {
 
       process.stdout.write(`\n${sourceId} (${enabled.length} boards) ... `);
 
-      // No `boardIdentifiers`: the pipeline then walks every enabled board
-      // for the source, which is what the worker does.
-      const result = await runSync({
-        sourceId,
-        store,
-        limitPerBoard: args.limit,
-      });
+      try {
+        // No `boardIdentifiers`: the pipeline then walks every enabled
+        // board for the source, which is what the worker does.
+        const result = await runSync({
+          sourceId,
+          store,
+          limitPerBoard: args.limit,
+        });
 
-      synced++;
-      console.log(
-        `${result.status} — ${result.boardsSucceeded}/${result.boardsAttempted} boards, ` +
-          `fetched ${result.itemsFetched}, created ${result.itemsCreated}, ` +
-          `updated ${result.itemsUpdated}, closed ${result.itemsClosed} (${result.durationMs}ms)`,
-      );
+        synced++;
+        console.log(
+          `${result.status} — ${result.boardsSucceeded}/${result.boardsAttempted} boards, ` +
+            `fetched ${result.itemsFetched}, created ${result.itemsCreated}, ` +
+            `updated ${result.itemsUpdated}, closed ${result.itemsClosed} (${result.durationMs}ms)`,
+        );
 
-      for (const warning of result.warnings.slice(0, 5)) {
-        console.log(`    warn: ${warning}`);
+        for (const warning of result.warnings.slice(0, 5)) {
+          console.log(`    warn: ${warning}`);
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        failed.push({ sourceId, reason });
+        console.log(`FAILED — ${reason.split("\n")[0]}`);
       }
     }
 
-    console.log(`\n${synced} source(s) synced.\n`);
+    console.log(`\n${synced} source(s) synced.`);
+
+    // Named, not counted. "3 sources failed" is the kind of summary that
+    // reads as fine in a log and hides which parts of the catalogue are
+    // now stale.
+    if (failed.length > 0) {
+      console.log(`${failed.length} source(s) failed and were skipped:`);
+      for (const f of failed) {
+        console.log(`  ${f.sourceId}: ${f.reason.split("\n")[0]}`);
+      }
+      // Carrying on past a failure must not turn a partial sync into a
+      // green one. The run finishes its work and still reports failure.
+      process.exitCode = 1;
+    }
+    console.log("");
     await printCatalog(store);
     return;
   }

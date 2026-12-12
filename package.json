@@ -30,7 +30,8 @@
     "verify:auth": "tsx scripts/verify-auth.ts",
     "verify:journey": "tsx scripts/verify-journey.ts",
     "verify:groq": "tsx --conditions=react-server scripts/verify-groq.ts",
-    "boards": "tsx --conditions=react-server scripts/boards.ts"
+    "boards": "tsx --conditions=react-server scripts/boards.ts",
+    "reconcile": "tsx --conditions=react-server scripts/reconcile.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
