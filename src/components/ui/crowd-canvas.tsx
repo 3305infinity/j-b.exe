@@ -37,6 +37,38 @@ interface CrowdCanvasProps {
   src?: string;
   rows?: number;
   cols?: number;
+  /**
+   * Tallest a figure may be, as a fraction of the canvas height.
+   *
+   * The sample this came from drew the figures at their natural sprite
+   * size inside a 90vh canvas, where they look right. Dropped into a
+   * 300px band they filled it edge to edge and were cropped at the top —
+   * a wall of people, not a crowd walking past. Scaling to the canvas
+   * keeps the composition whatever height it is given.
+   */
+  maxHeightRatio?: number;
+  /**
+   * Roughly how many pixels of width each figure gets.
+   *
+   * The sheet holds 105 people and the sample puts all of them on a
+   * full-height canvas. Dropping that count into a band gives a scrum, and
+   * a fixed count gives a scrum on a phone and an empty street on a
+   * monitor. Deriving the count from the canvas width instead keeps the
+   * spacing the same everywhere; the figures still overlap, because a
+   * crowd does.
+   */
+  spacing?: number;
+  /**
+   * Called once the sprite sheet has decoded and the first frame is up,
+   * or with `false` if the sheet could not be loaded at all.
+   *
+   * The sheet is ~370KB. Until it arrives the canvas is a blank rectangle
+   * the height of the band, which on a slow connection looks like a piece
+   * of the page that failed rather than one still arriving. The caller
+   * uses this to say which it is — including the failure, so a broken
+   * image does not leave a spinner running forever.
+   */
+  onReady?: (ok: boolean) => void;
   className?: string;
 }
 
@@ -56,9 +88,20 @@ export function CrowdCanvas({
   src = "/crowd-peeps.png",
   rows = 15,
   cols = 7,
+  maxHeightRatio = 0.78,
+  // 110 read as a thin scatter and the whole sheet read as a scrum; this
+  // sits between them — figures overlap, which a crowd does, without
+  // closing into a wall.
+  spacing = 72,
+  onReady,
   className,
 }: CrowdCanvasProps) {
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
+
+  // Held in a ref so an inline callback from the caller does not count as
+  // a dependency change and tear down the whole crowd on every render.
+  const onReadyRef = React.useRef(onReady);
+  onReadyRef.current = onReady;
 
   React.useEffect(() => {
     const el = canvasRef.current;
@@ -92,10 +135,20 @@ export function CrowdCanvas({
       const w = naturalWidth / rows;
       const h = naturalHeight / cols;
 
-      for (let i = 0; i < rows * cols; i++) {
+      // Only a slice of the sheet walks, sized to the canvas. Taken from
+      // the front of the sheet rather than at random so the same figures
+      // appear on every load — a crowd that reshuffles its cast on refresh
+      // is distracting.
+      const wanted = Math.min(
+        rows * cols,
+        Math.max(5, Math.round(canvas.clientWidth / spacing)),
+      );
+
+      for (let i = 0; i < wanted; i++) {
         all.push({
           image,
           rect: [(i % rows) * w, ((i / rows) | 0) * h, w, h],
+          // Replaced on every resize once the stage height is known.
           width: w,
           height: h,
           x: 0,
@@ -107,14 +160,41 @@ export function CrowdCanvas({
       }
     }
 
+    /**
+     * Fits the figures to the band.
+     *
+     * Each one keeps its own aspect ratio and gets a size between 72% and
+     * 100% of the ceiling, so the crowd has near and far people in it
+     * rather than a row of identical cut-outs.
+     */
+    function scalePeeps() {
+      const { naturalWidth, naturalHeight } = image;
+      const sheetW = naturalWidth / rows;
+      const sheetH = naturalHeight / cols;
+      const ceiling = stage.height * maxHeightRatio;
+
+      for (const peep of all) {
+        const scale = (ceiling / sheetH) * randomRange(0.72, 1);
+        peep.height = sheetH * scale;
+        peep.width = sheetW * scale;
+      }
+    }
+
     /** Places a figure off one edge, facing the way it will travel. */
     function reset(peep: Peep) {
       const rightward = Math.random() > 0.5;
 
-      // Biased toward the back of the frame, so the crowd reads as deep
-      // rather than as a single row of figures on a line.
-      const offsetY = 100 - 250 * gsap.parseEase("power2.in")(Math.random());
-      const startY = stage.height - peep.height + offsetY;
+      /*
+       * Where the figure's feet land, as a fraction of the band height.
+       *
+       * Biased toward the back so the crowd reads as deep rather than as
+       * one row on a line. Expressed as a fraction rather than the
+       * sample's fixed ±250px, which only made sense at its 90vh canvas
+       * and pushed everyone off the top of a 300px band.
+       */
+      const depth = gsap.parseEase("power2.in")(Math.random());
+      const feet = stage.height * (1 - 0.18 * depth);
+      const startY = feet - peep.height;
 
       const startX = rightward ? -peep.width : stage.width + peep.width;
       const endX = rightward ? stage.width : 0;
@@ -196,6 +276,10 @@ export function CrowdCanvas({
       canvas.width = stage.width * dpr;
       canvas.height = stage.height * dpr;
 
+      // Sizes depend on the band height, so they are recomputed here
+      // rather than once at load.
+      scalePeeps();
+
       for (const peep of crowd) peep.walk?.kill();
       crowd.length = 0;
       available.length = 0;
@@ -219,12 +303,17 @@ export function CrowdCanvas({
         // walking is the flourish, and the flourish is what was opted out of.
         for (const peep of crowd) peep.walk?.pause();
         render();
+        onReadyRef.current?.(true);
         return;
       }
       gsap.ticker.add(render);
+      onReadyRef.current?.(true);
     }
 
     image.onload = init;
+    // A missing or corrupt sheet is reported rather than swallowed, so the
+    // caller can drop its placeholder instead of showing it forever.
+    image.onerror = () => onReadyRef.current?.(false);
     image.src = src;
 
     window.addEventListener("resize", resize);
@@ -237,8 +326,9 @@ export function CrowdCanvas({
       all.length = 0;
       available.length = 0;
       image.onload = null;
+      image.onerror = null;
     };
-  }, [src, rows, cols]);
+  }, [src, rows, cols, maxHeightRatio, spacing]);
 
   return <canvas ref={canvasRef} aria-hidden="true" className={className} />;
 }

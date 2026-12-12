@@ -116,8 +116,14 @@ export function CardSlider({
           className="h-1 flex-1 overflow-hidden rounded-full bg-foreground/[0.07]"
           role="presentation"
         >
+          {/*
+            A scroll indicator, not a feature. The brand gradient made a
+            heavy coloured bar under every shelf that pulled the eye away
+            from the listings it was describing; a muted thumb says the
+            same thing and stays out of the way.
+          */}
           <div
-            className="h-full w-1/3 rounded-full bg-gradient-to-r from-brand-sky to-brand-violet transition-transform duration-150"
+            className="h-full w-1/3 rounded-full bg-foreground/25 transition-transform duration-150"
             style={{ transform: `translateX(${progress * 200}%)` }}
           />
         </div>

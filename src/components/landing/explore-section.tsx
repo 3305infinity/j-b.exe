@@ -69,7 +69,7 @@ export function ExploreSection() {
   };
 
   return (
-    <section id="explore" className="relative border-t border-line py-20 sm:py-24">
+    <section id="explore" className="relative py-14 sm:py-16">
       <div className="mx-auto max-w-[1180px] px-5">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
           <SectionHeading
@@ -79,12 +79,12 @@ export function ExploreSection() {
               indiaFirst ? (
                 <>
                   Recently added{" "}
-                  <em className="text-gradient-brand italic">in India</em>
+                  <em className="italic">in India</em>
                 </>
               ) : (
                 <>
                   Recently added and{" "}
-                  <em className="text-gradient-brand italic">closing soon</em>
+                  <em className="italic">closing soon</em>
                 </>
               )
             }

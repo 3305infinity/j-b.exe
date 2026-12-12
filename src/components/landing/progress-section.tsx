@@ -42,13 +42,13 @@ export function ProgressSection() {
   return (
     <section
       id="progress"
-      className="relative border-t border-line py-20 sm:py-24"
+      className="relative py-14 sm:py-16"
     >
       <div className="mx-auto max-w-[1180px] px-5">
         <div className="relative overflow-hidden rounded-3xl border border-line bg-surface p-8 sm:p-12">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute left-1/2 top-[-180px] size-[520px] -translate-x-1/2 animate-orb-spin rounded-full bg-[conic-gradient(from_0deg,var(--brand-sky),var(--brand-soft),var(--brand-violet),var(--brand-sky))] opacity-25 blur-[120px]"
+            className="pointer-events-none absolute left-1/2 top-[-180px] size-[520px] -translate-x-1/2 animate-orb-spin rounded-full bg-[conic-gradient(from_0deg,var(--brand-sky),var(--brand-soft),var(--brand-violet),var(--brand-sky))] opacity-25 blur-[120px] dark:opacity-[0.1]"
           />
 
           <div className="relative">
@@ -59,7 +59,7 @@ export function ProgressSection() {
               title={
                 <>
                   Rejection is loud.{" "}
-                  <em className="text-gradient-brand italic">Progress is quiet.</em>
+                  <em className="italic">Progress is quiet.</em>
                 </>
               }
               description="J*B Finder keeps a running record of the quiet part — so a slow week reads as a slow week, not as failure."

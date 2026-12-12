@@ -214,7 +214,7 @@ export function HeroSection() {
             Your next opportunity
             <br className="hidden sm:block" /> is out there.{" "}
             <span className="relative inline-block">
-              <span className="text-gradient-brand italic">
+              <span className="italic">
                 Let&apos;s find it.
               </span>
               <svg

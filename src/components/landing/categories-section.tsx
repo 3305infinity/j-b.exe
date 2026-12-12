@@ -25,7 +25,7 @@ export function CategoriesSection() {
   return (
     <section
       id="categories"
-      className="relative border-t border-line py-20 sm:py-24"
+      className="relative py-14 sm:py-16"
     >
       <div className="mx-auto max-w-[1180px] px-5">
         <SectionHeading
@@ -35,7 +35,7 @@ export function CategoriesSection() {
           title={
             <>
               Every kind of opportunity,{" "}
-              <em className="text-gradient-brand italic">one place</em>
+              <em className="italic">one place</em>
             </>
           }
           description="Career growth isn't only job boards. J*B Finder tracks the contests, grants and programs that actually move a student's résumé forward."

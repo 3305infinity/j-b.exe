@@ -16,22 +16,34 @@
   --foreground: #0b0b10;
 
   --surface: #ffffff;
-  --surface-2: #f4f4f7;
-  --surface-3: #ebebf0;
+  /* Neutrals carry a trace of the mark's hue rather than being pure grey,
+     so panels sit in the same family as the brand instead of beside it. */
+  --surface-2: #f6f4fb;
+  --surface-3: #ece7f7;
 
-  --muted: #5e5e6b;
-  --muted-2: #8a8a99;
+  --muted: #5e5a6b;
+  --muted-2: #87829a;
 
-  --line: rgb(0 0 0 / 0.1);
-  --line-strong: rgb(0 0 0 / 0.16);
+  --line: rgb(26 11 46 / 0.12);
+  --line-strong: rgb(26 11 46 / 0.19);
 
-  --brand: #4c60ef;
-  --brand-soft: #4451e5;
-  /* Deeper than the dark-theme sky so `text-brand-sky` stays readable on white. */
-  --brand-sky: #1d7fd9;
-  --brand-violet: #4d2ff9;
+  /*
+    Taken from the app icon: a #1a0b2e plate behind a #8b5cf6 asterisk.
+    The site used to run on indigo-blue while its own mark was violet,
+    which is why nothing on the page agreed with the thing in the tab.
+
+    The star's own #8b5cf6 only reaches 4.23:1 on white, so light mode
+    uses the two steps below it. Every value here was measured, not
+    eyeballed; the figure after each is its contrast against white.
+  */
+  --brand: #6d28d9; /* 7.10 — fills, white label on top */
+  --brand-soft: #7c3aed; /* 5.70 — hover, and the gradient's middle */
+  --brand-sky: #4f46e5; /* 6.29 — cool pole */
+  --brand-violet: #a21caf; /* 6.32 — warm pole */
 
   --glow-opacity: 0.22;
+  /* Deliberately neutral and barely there. A tinted, heavier line turned
+     the background texture into a visible pattern of squares. */
   --grid-line: rgb(0 0 0 / 0.045);
 
   /* Semantic accents. Darker shades so they stay legible on light surfaces. */
@@ -55,25 +67,57 @@
 }
 
 .dark {
-  --background: #050507;
+  /*
+    The icon's plate, taken down to a page-sized darkness.
+
+    #1a0b2e itself is too loud to cover a whole screen, so the background
+    and surfaces are deeper steps on the same hue — the plate's colour,
+    not the plate. The old values were neutral near-black, which made the
+    mark look pasted onto the app rather than part of it.
+  */
+  /*
+    A hint of the plate's hue, not a wash of it.
+
+    The first pass took #1a0b2e and simply darkened it, which left every
+    surface visibly purple and made the whole dark theme look lit from
+    inside. These keep the warmth — they are not neutral grey — but the
+    chroma is roughly a third of what it was, so the brand colour reads
+    as the brand colour rather than as the background.
+  */
+  --background: #0b0910;
   --foreground: #ededef;
 
-  --surface: #101014;
-  --surface-2: #16161c;
-  --surface-3: #1e1e26;
+  --surface: #131119;
+  --surface-2: #1a1724;
+  --surface-3: #231f30;
 
-  --muted: #8e8e9c;
-  --muted-2: #6c6c7a;
+  --muted: #9b96ab; /* 6.98 on the background */
+  --muted-2: #7a748d; /* 4.48 */
 
   --line: rgb(255 255 255 / 0.1);
   --line-strong: rgb(255 255 255 / 0.18);
 
-  --brand: #5b70f7;
-  --brand-soft: #6b7ef9;
-  --brand-sky: #78b8f9;
-  --brand-violet: #4d2ff9;
+  /*
+    The same ramp, re-stepped for a dark surface rather than flipped.
+    Each needs two things at once: white has to stay readable on it (it
+    is a button fill) and it has to stay visible against the background.
+    First figure is white-on-it, second is it-on-background.
+  */
+  --brand: #7c3aed; /* 5.70 / 3.50 */
+  --brand-soft: #8a4ef0; /* 4.74 / 4.21 — hover lightens here, not darkens */
+  --brand-sky: #a5b4fc; /* cool pole, 10.01 on the background */
+  --brand-violet: #7c3aed; /* deep pole, so white holds on the gradient tiles */
 
-  --glow-opacity: 0.3;
+  /*
+    Much weaker than light mode's, not stronger.
+
+    This was 0.3 — a blurred conic gradient at that strength over a near
+    black page is a glowing purple cloud, and there are three of them on
+    the landing page. On white the same orb is a faint tint; on black it
+    is a light source. The two modes need different numbers for the same
+    visual weight, and the dark one is the smaller.
+  */
+  --glow-opacity: 0.12;
   --grid-line: rgb(255 255 255 / 0.035);
 
   /* Lighter shades for the same accents on dark surfaces. */
@@ -251,17 +295,12 @@
     animation: rise 0.75s cubic-bezier(0.22, 0.8, 0.3, 1) 0.35s both;
   }
 
-  .text-gradient-brand {
-    background: linear-gradient(
-      95deg,
-      var(--brand-sky),
-      var(--brand-soft) 55%,
-      var(--brand-violet)
-    );
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
+  /*
+    `.text-gradient-brand` was here and is deliberately gone. Nothing uses
+    it: headline accents are now carried by the display serif's italic
+    alone. Leaving the class behind would invite it back into a headline
+    the next time one needs emphasis.
+  */
 
   .bg-grid {
     background-image: linear-gradient(var(--grid-line) 1px, transparent 1px),
@@ -272,6 +311,29 @@
   .mask-fade-b {
     -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
     mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+  }
+
+  /*
+    The other half of `.mask-fade-b`.
+
+    The hero fades its own grid out over its lower half; the page-wide
+    grid below it fades in over the same distance, so the two never
+    double up and there is no line where one stops and the other starts.
+  */
+  .mask-fade-t {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 260px);
+    mask-image: linear-gradient(to bottom, transparent, #000 260px);
+  }
+
+  /*
+    Lifts a layer out of the page: fully transparent at the top, solid by
+    the time it reaches the middle. Used on the crowd canvas so the
+    figures emerge rather than sitting on a cut edge — as a mask, so the
+    background behind them is left alone.
+  */
+  .mask-rise {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 45%);
+    mask-image: linear-gradient(to bottom, transparent, #000 45%);
   }
 
   .mask-fade-x {

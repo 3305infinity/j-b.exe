@@ -81,7 +81,7 @@ export function HowItWorksSection() {
   return (
     <section
       id="how-it-works"
-      className="relative border-t border-line py-20 sm:py-24"
+      className="relative py-14 sm:py-16"
     >
       <div className="mx-auto max-w-[1180px] px-5">
         <SectionHeading

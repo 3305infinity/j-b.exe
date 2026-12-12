@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { Bookmark, Clock, ExternalLink, MapPin } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -104,14 +103,37 @@ export function OpportunityCard({
         <div className="min-w-0 flex-1">
           <h3
             dir="auto"
-            className="truncate text-[15px] font-semibold leading-snug text-foreground"
+            /*
+              Two lines, not one.
+
+              `truncate` turned "Senior Staff Software Engineer, Payments"
+              into "Senior Staff Softw…" on every card in the grid. The
+              title is the only field a reader scans by; spending a second
+              line on it is the best use of space on this card.
+            */
+            className="line-clamp-2 text-[15px] font-semibold leading-snug text-foreground"
           >
-            <Link
-              href={`/opportunities/${job.id}`}
+            {/*
+              The card opens the real posting.
+
+              It used to open our own listing page, with a separate Apply
+              button going to the employer. Two destinations on one card
+              meant the big invisible overlay caught most clicks and sent
+              people to a summary when they wanted the job — a detour
+              between a reader and the thing they came for.
+
+              This is an index of other people's postings. Sending a click
+              straight to the original is the whole job; the summary is
+              still at /opportunities/[id] for anything that needs it.
+            */}
+            <a
+              href={job.applicationUrl}
+              target="_blank"
+              rel="noopener noreferrer"
               className="outline-none after:absolute after:inset-0 after:content-[''] focus-visible:underline"
             >
               {job.title}
-            </Link>
+            </a>
           </h3>
           <p className="mt-0.5 truncate text-[13px] text-muted">
             {job.company}
@@ -172,35 +194,50 @@ export function OpportunityCard({
               .join(" · ")}
           </dd>
         </div>
-        <div className="flex items-center gap-1.5">
-          <dt className="sr-only">Deadline</dt>
-          <Clock
-            className={cn(
-              "size-3.5",
-              deadline?.urgent ? "text-warn" : "text-muted-2",
-            )}
-          />
-          <dd
-            className={cn(
-              deadline?.urgent && "font-medium text-warn",
-              !deadline && "text-muted-2",
-            )}
-          >
-            {deadline?.label ?? "No deadline stated"}
-          </dd>
-        </div>
+        {/*
+          Only when there is one.
+
+          Most employers state no deadline, so this row used to read "No
+          deadline stated" on nearly every card — a line of text, on every
+          card in the grid, carrying no information. The distinction
+          between "no deadline" and "none stated" still matters and is
+          still made, on the listing page where there is room to make it.
+          Here, absence is shown by absence.
+        */}
+        {deadline && (
+          <div className="flex items-center gap-1.5">
+            <dt className="sr-only">Deadline</dt>
+            <Clock
+              className={cn(
+                "size-3.5",
+                deadline.urgent ? "text-warn" : "text-muted-2",
+              )}
+            />
+            <dd className={cn(deadline.urgent && "font-medium text-warn")}>
+              {deadline.label}
+            </dd>
+          </div>
+        )}
       </dl>
 
-      <div className="mt-auto flex items-center justify-between gap-3 border-t border-line pt-4">
-        <span
-          className={cn(
-            "truncate text-[13px] font-medium",
-            pay.tone === "unknown" ? "text-muted-2" : "text-foreground/80",
-          )}
-          title={pay.detail ?? undefined}
-        >
-          {pay.label}
-        </span>
+      <div className="mt-auto flex items-center justify-between gap-3 pt-1">
+        {/*
+          Same rule as the deadline: pay appears when the employer stated
+          it. "Not specified by employer" was the label on almost every
+          card, which made the footer a row of apology next to a button.
+          The empty span keeps the button right-aligned without printing
+          anything.
+        */}
+        {pay.tone === "unknown" ? (
+          <span />
+        ) : (
+          <span
+            className="truncate text-[13px] font-medium text-foreground/80"
+            title={pay.detail ?? undefined}
+          >
+            {pay.label}
+          </span>
+        )}
 
         <Button size="sm" variant="secondary" asChild className="relative z-10">
           <a href={job.applicationUrl} target="_blank" rel="noopener noreferrer">

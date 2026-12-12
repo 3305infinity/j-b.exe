@@ -1,11 +1,13 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { Search } from "lucide-react";
 
 import { CrowdCanvas } from "@/components/ui/crowd-canvas";
 import { fetcher } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 /**
  * The crowd.
@@ -53,7 +55,7 @@ function Stat({
 }
 
 export function CrowdSection() {
-  const { data } = useSWR<CoverageResponse>(
+  const { data, error, isLoading } = useSWR<CoverageResponse>(
     "/api/sources",
     () => fetcher<CoverageResponse>("/api/sources"),
     { revalidateOnFocus: false },
@@ -64,8 +66,8 @@ export function CrowdSection() {
     data?.sources.filter((s) => s.status === "awaiting-authorization") ?? [];
 
   return (
-    <section className="relative overflow-hidden border-t border-line">
-      <div className="relative mx-auto max-w-[1180px] px-5 pb-0 pt-20 sm:pt-24">
+    <section className="relative overflow-hidden">
+      <div className="relative mx-auto max-w-[1180px] px-5 pb-0 pt-14 sm:pt-16">
         <div className="max-w-[760px]">
           {/* Same pill as the hero. */}
           <span className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-foreground/[0.04] px-3.5 py-1.5 text-[13px] text-muted">
@@ -76,7 +78,7 @@ export function CrowdSection() {
           <h2 className="mt-3 font-display text-[clamp(32px,4.6vw,58px)] leading-[1.04] tracking-[-0.02em] text-foreground">
             The opportunity you wanted was posted.
             <br />
-            <em className="text-gradient-brand italic">You just never saw it.</em>
+            <em className="italic">You just never saw it.</em>
           </h2>
 
           <p className="mt-5 max-w-[620px] text-[15.5px] leading-relaxed text-muted">
@@ -91,6 +93,53 @@ export function CrowdSection() {
           with listings in the database right now — not the number of
           connectors written, and not the number of logos we could print.
         */}
+        {/*
+          These four numbers are counted in the database on request, which
+          on a cold connection is not instant. Until then the row used to
+          render nothing at all — the section simply ended early, which
+          reads as a layout bug rather than as data on its way. Skeletons
+          hold the exact shape the numbers will occupy, so nothing moves
+          when they land.
+        */}
+        {isLoading && (
+          <div
+            aria-hidden="true"
+            className="mt-14 grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-4"
+          >
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="min-w-0 animate-pulse">
+                <div className="h-[clamp(34px,4.6vw,56px)] w-24 rounded-lg bg-foreground/[0.07]" />
+                <div className="mt-3 h-3 w-28 rounded bg-foreground/[0.05]" />
+                <div className="mt-2 h-2.5 w-36 rounded bg-foreground/[0.04]" />
+              </div>
+            ))}
+          </div>
+        )}
+        {isLoading && (
+          <p role="status" className="sr-only">
+            Counting listings and sources.
+          </p>
+        )}
+
+        {/*
+          No numbers rather than guessed ones. The rest of the section —
+          the argument and the link to the full source list — still
+          stands, so the page does not lose its point when the count is
+          unavailable.
+        */}
+        {error && (
+          <p className="mt-14 text-[13px] text-muted-2">
+            Couldn&apos;t read the live counts just now.{" "}
+            <Link
+              href="/sources"
+              className="underline underline-offset-4 transition-colors hover:text-foreground"
+            >
+              The source list
+            </Link>{" "}
+            has them per source.
+          </p>
+        )}
+
         {data && (
           <dl className="mt-14 grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-4">
             <Stat
@@ -126,7 +175,7 @@ export function CrowdSection() {
         </p>
       </div>
 
-      <div className="h-20" />
+      <div className="h-12" />
     </section>
   );
 }
@@ -144,15 +193,58 @@ export function CrowdSection() {
  * argument near the top and the illustration at the bottom.
  */
 export function CrowdBand() {
+  /**
+   * `null` while the sprite sheet is still coming down, `true` once the
+   * first frame is painted, `false` if it could not be loaded.
+   *
+   * The sheet is ~370KB and the band is the last thing on the page, so on
+   * a slow connection it is a tall empty rectangle for a while — which
+   * looks like something broke, not like something arriving. The three
+   * states are kept apart deliberately: a failed image gets no message at
+   * all, because a permanent "loading" line is worse than a quiet gap.
+   */
+  const [ready, setReady] = React.useState<boolean | null>(null);
+
   return (
     <div
       aria-hidden="true"
-      className="relative h-[220px] w-full overflow-hidden border-t border-line sm:h-[300px]"
+      className="relative h-[240px] w-full overflow-hidden sm:h-[340px]"
     >
-      {/* Fades the figures up out of the page rather than parking them on
-          a visible edge. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-28 bg-gradient-to-b from-background to-transparent" />
-      <CrowdCanvas className="absolute bottom-0 h-full w-full opacity-[0.8] dark:opacity-[0.55] dark:invert" />
+      {ready === null && (
+        <div className="absolute inset-0 grid place-items-end justify-center pb-10">
+          <p className="animate-pulse text-[12.5px] text-muted-2">
+            Bringing in the crowd…
+          </p>
+        </div>
+      )}
+
+      {/*
+        The figures fade out towards the top so the crowd rises out of the
+        page instead of being parked on a hard edge.
+
+        This is a mask on the canvas, not a background-coloured gradient
+        laid over it. An opaque overlay would also erase the page's grid
+        for the height of the fade, which puts a visible blank stripe
+        across the band — the thing the fade was there to avoid.
+      */}
+      <CrowdCanvas
+        onReady={setReady}
+        className={cn(
+          "mask-rise absolute bottom-0 h-full w-full transition-opacity duration-700",
+          // Faded in rather than snapped in, so the crowd arrives instead
+          // of appearing between two frames.
+          //
+          // The figures are black line art, so dark mode inverts them to
+          // white. The old 0.55 then sat them halfway between white and
+          // the page and turned the whole crowd grey and muddy — a
+          // washed-out smear rather than people. Inverted white art needs
+          // to be nearly opaque to read as line work at all; the top
+          // fade is handled by `mask-rise`, which is where it belongs,
+          // instead of by flattening every figure.
+          ready === true ? "opacity-[0.8] dark:opacity-[0.92]" : "opacity-0",
+          "dark:invert",
+        )}
+      />
     </div>
   );
 }

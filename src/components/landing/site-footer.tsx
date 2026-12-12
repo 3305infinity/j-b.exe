@@ -67,7 +67,7 @@ export function SiteFooter() {
     toast(`${label} isn't wired up yet`, "This is a frontend preview — that page hasn't been built.");
 
   return (
-    <footer className="relative border-t border-line bg-surface/30">
+    <footer className="relative bg-surface/30">
       <div className="mx-auto max-w-[1180px] px-5 py-16">
         <div className="grid gap-10 lg:grid-cols-[1.4fr_2.6fr]">
           <div>
