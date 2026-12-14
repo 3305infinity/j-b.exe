@@ -1,3 +1,4 @@
+import { SOURCE_BLOCKERS } from "@/lib/sources/blockers";
 import { SOURCE_CATALOG, type SourceMeta } from "@/lib/sources/catalog";
 
 /**
@@ -39,14 +40,18 @@ export type CoverageStatus =
   | "live"
   | "partial"
   | "discovery"
-  | "awaiting-authorization"
+  | "configuration-required"
+  | "partnership-required"
+  | "blocked"
   | "not-implemented";
 
 export const COVERAGE_LABEL: Record<CoverageStatus, string> = {
   live: "Live",
   partial: "Partially working",
   discovery: "Discovery only",
-  "awaiting-authorization": "Awaiting authorization",
+  "configuration-required": "Needs configuration",
+  "partnership-required": "Needs permission",
+  blocked: "No permitted route",
   "not-implemented": "Not implemented",
 };
 
@@ -56,118 +61,31 @@ export const COVERAGE_MEANING: Record<CoverageStatus, string> = {
     "The connector works, but this source is not producing listings at the moment.",
   discovery:
     "Used to find employers' job boards, not to publish listings of its own.",
-  "awaiting-authorization":
-    "A real source we cannot legitimately use yet — it needs a partner programme, a commercial licence, or an account whose terms forbid automated access.",
+  "configuration-required":
+    "The code is written and compliant. It needs credentials, which the operator of this deployment can obtain.",
+  "partnership-required":
+    "A real access path exists, but using it needs the owner's permission — a partner programme, a licence, or an answer to a written request.",
+  blocked:
+    "No permitted way in was found: robots.txt, the terms, or both rule it out. Not a to-do item.",
   "not-implemented": "No connector has been written for this source yet.",
 };
 
 /**
- * Placeholders that are blocked on *permission*, not on effort.
+ * Every source that cannot currently reach `live` must say why.
  *
- * Kept as an explicit list rather than sniffed out of the prose in
- * `accessRequirement`, because the distinction is a judgement about terms
- * of service and should be written down as one. Everything here has been
- * read: each either has no public API and forbids automated collection in
- * its terms, requires a paid or partner licence, or serves listings only to
- * logged-in accounts.
+ * This runs at import time so that adding a source to the catalog without
+ * classifying it fails the build rather than quietly defaulting to the
+ * flattering answer. It is the same guarantee the two old sets gave,
+ * stated once over the richer table.
  */
-const AUTHORIZATION_BLOCKED = new Set([
-  /*
-   * Moved here from UNBUILT on 2026-12-11, after checking rather than
-   * assuming. The earlier note said HiringCafe was merely unwritten; it
-   * is not. Its robots.txt explicitly Allows /job/, /jobs/ and
-   * /terms-and-conditions, and publishes six sitemaps — but the server
-   * answers 403 to an honestly-identified client on those same allowed
-   * paths, including the terms page itself. So the terms cannot be read,
-   * and reaching the content would mean presenting as a browser, which
-   * is working around a technical access control rather than honouring
-   * a published one.
-   *
-   * The alternative route is better anyway and needs no permission from
-   * them: HiringCafe aggregates employers' own ATS boards, and those
-   * boards are already reachable directly through the Greenhouse,
-   * Ashby, Lever and SmartRecruiters connectors.
-   */
-  "hiringcafe",
-  /*
-   * Unstop is the closest thing to a solved problem in this list, and
-   * still not solved. Its robots.txt explicitly Allows /api/public/*,
-   * and those endpoints do return real hackathon, internship and job
-   * JSON unauthenticated. Against that: its bundle ships a blocklist of
-   * automated clients (curl, axios, wget, Apache-HttpClient), and its
-   * legal pages are JS- and cookie-gated, so the terms that would settle
-   * the question cannot be read at all.
-   *
-   * Permission that cannot be verified is not permission. This is the
-   * single highest-value source for Indian student opportunities, so the
-   * action is to ask Unstop in writing, citing their own robots.txt —
-   * not to find a user-agent that gets through.
-   */
-  "unstop",
-  /*
-   * Kaggle's public API is documented and free, and its competition
-   * endpoints return exactly what this product wants. It answers 401 to
-   * every request without an account token, and tokens are issued to a
-   * signed-in human account — so using it means automating access to a
-   * personal account rather than consuming a public feed.
-   *
-   * Not a technical obstacle to route around: the token *is* the
-   * authentication, and bypassing authentication is off the table.
-   */
-  "kaggle",
-  /*
-   * Buddy4Study would be the single best scholarship source for Indian
-   * students, and the catalogue currently has zero scholarships.
-   *
-   * Its robots.txt is permissive. Its terms are not readable: the legal
-   * pages render client-side and return 57 characters to an honest
-   * client, so the document that would grant or refuse permission cannot
-   * be fetched. Permissive robots plus unreadable terms is not consent —
-   * robots.txt governs crawling, not reuse.
-   *
-   * The action is to write and ask.
-   */
-  "buddy4study",
-  /*
-   * DAAD's scholarship database is public and its canonical path is
-   * allowed by robots.txt — but every endpoint that returns the data
-   * itself sits under /app-*, which robots.txt disallows. Honouring that
-   * leaves nothing to ingest.
-   */
-  "daad",
-  "hackerearth",
-  "hackerrank",
-  "acciojob",
-  "internshala",
-  "foundit",
-  "cutshort",
-  "hirist",
-  "apna",
-  "wellfound",
-  "instahyre",
-  "naukri",
-  "linkedin",
-  "indeed",
-  "glassdoor",
-]);
-
-/**
- * Placeholders that nothing is blocking except the work.
- *
- * Listed explicitly so the check below can prove the two sets cover every
- * placeholder — a source added to the catalog without being classified here
- * fails the build rather than quietly defaulting to the flattering answer.
- */
-const UNBUILT = new Set(["freshersworld"]);
-
 {
-  const placeholders = SOURCE_CATALOG.filter((s) => s.kind === "PLACEHOLDER");
-  const unclassified = placeholders.filter(
-    (s) => !AUTHORIZATION_BLOCKED.has(s.id) && !UNBUILT.has(s.id),
+  const needsBlocker = SOURCE_CATALOG.filter(
+    (s) => s.kind === "PLACEHOLDER" || s.kind === "AUTHENTICATED_API",
   );
+  const unclassified = needsBlocker.filter((s) => !SOURCE_BLOCKERS[s.id]);
   if (unclassified.length > 0) {
     throw new Error(
-      "Unclassified placeholder sources in coverage.ts: " +
+      "Sources with no entry in blockers.ts: " +
         unclassified.map((s) => s.id).join(", "),
     );
   }
@@ -180,16 +98,35 @@ export interface SourceActivity {
   listingsLive: number;
   lastSuccessfulSyncAt: string | null;
   lastFailureAt: string | null;
+  /**
+   * Whether this source's required credentials are present.
+   *
+   * Resolved on the server and passed in rather than read from
+   * `process.env` here, because this module is imported by the browser
+   * bundle and must not reach for secrets — even to test their presence.
+   * `null` means the source needs none.
+   */
+  credentialsPresent?: boolean | null;
 }
 
 export function coverageStatus(
   meta: SourceMeta,
   activity: SourceActivity,
 ): CoverageStatus {
-  if (meta.kind === "PLACEHOLDER") {
-    return AUTHORIZATION_BLOCKED.has(meta.id)
-      ? "awaiting-authorization"
-      : "not-implemented";
+  const blocker = SOURCE_BLOCKERS[meta.id];
+
+  /*
+   * A source whose code exists but whose key is missing is reported as
+   * needing configuration, whatever else it is. This is the distinction
+   * the old flat "awaiting authorization" set erased: SerpApi needs a free
+   * key from the operator, Naukri needs a commercial licence, and reading
+   * the same label against both told nobody which one they could fix.
+   */
+  if (blocker?.status === "configuration-required") {
+    if (activity.credentialsPresent !== true) return "configuration-required";
+    // Configured: fall through and judge it on what it actually produced.
+  } else if (blocker) {
+    return blocker.status;
   }
 
   // Discovery sources produce boards, not listings. They would otherwise
@@ -216,6 +153,8 @@ export const COVERAGE_ORDER: CoverageStatus[] = [
   "live",
   "partial",
   "discovery",
-  "awaiting-authorization",
+  "configuration-required",
+  "partnership-required",
+  "blocked",
   "not-implemented",
 ];

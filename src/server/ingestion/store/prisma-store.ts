@@ -736,8 +736,9 @@ export class PrismaIngestionStore implements IngestionStore {
 
   async recordDiscoveredCompany(
     input: DiscoveredCompanyInput,
-  ): Promise<void> {
-    await this.db.discoveredCompany.upsert({
+  ): Promise<{ id: string; promotedAt: string | null }> {
+    const row = await this.db.discoveredCompany.upsert({
+      select: { id: true, promotedAt: true },
       where: { careersUrl: input.careersUrl },
       create: {
         name: input.name,
@@ -757,6 +758,11 @@ export class PrismaIngestionStore implements IngestionStore {
         detectedBoardId: input.detectedBoardId,
       },
     });
+
+    return {
+      id: row.id,
+      promotedAt: row.promotedAt?.toISOString() ?? null,
+    };
   }
 
   async listDiscoveredCompanies(limit = 100) {

@@ -179,15 +179,16 @@ const PLATFORMS: SourceMeta[] = [
   {
     id: "kaggle",
     label: "Kaggle",
-    kind: "PLACEHOLDER",
+    kind: "AUTHENTICATED_API",
     group: "platform",
+    defaultOpportunityType: "COMPETITION",
     enabledByDefault: false,
     defaultSyncIntervalMinutes: 720,
     minRequestIntervalMs: 3000,
     accessRequirement:
-      "Kaggle's competitions API requires an account token. Checked 2026-12-12: GET /api/v1/competitions/list answers 401 without one, and /robots.txt is 404. The token is free but it is a credential tied to a person's account, so it has to be supplied deliberately — set KAGGLE_USERNAME and KAGGLE_KEY and this can be built.",
+      "Implemented 2026-12-15, and runs only on the operator's own free API token: set KAGGLE_USERNAME and KAGGLE_KEY from kaggle.json in your Kaggle account settings. GET /api/v1/competitions/list answers 401 without them, so the source reports `configuration-required` until both are present. Never ship or share a token.",
     complianceNote:
-      "Not implemented. Blocked on a credential, not on permission — their API terms permit non-commercial programmatic access with a token.",
+      "Official documented API, used with the deployment's own credentials. Their API terms permit non-commercial programmatic access with a token; nothing here bypasses the authentication.",
     docsUrl: "https://www.kaggle.com/docs/api",
   },
   {

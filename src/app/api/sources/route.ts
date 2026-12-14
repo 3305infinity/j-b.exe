@@ -1,11 +1,16 @@
 import { NextResponse } from "next/server";
 
+import { SOURCE_BLOCKERS } from "@/lib/sources/blockers";
 import { SOURCE_CATALOG } from "@/lib/sources/catalog";
 import {
   coverageStatus,
   type CoverageStatus,
 } from "@/lib/sources/coverage";
 import { getPrisma } from "@/server/db";
+import {
+  credentialsPresent,
+  missingCredentials,
+} from "@/server/sources/credentials";
 
 export const dynamic = "force-dynamic";
 
@@ -84,7 +89,10 @@ export async function GET() {
       listingsLive: listings.get(meta.id) ?? 0,
       lastSuccessfulSyncAt: row?.lastSuccessfulSyncAt?.toISOString() ?? null,
       lastFailureAt: row?.lastFailureAt?.toISOString() ?? null,
+      credentialsPresent: credentialsPresent(meta.id),
     };
+
+    const blocker = SOURCE_BLOCKERS[meta.id];
 
     return {
       id: meta.id,
@@ -99,6 +107,22 @@ export async function GET() {
       accessRequirement: row?.accessRequirement ?? meta.accessRequirement,
       complianceNote: meta.complianceNote,
       docsUrl: meta.docsUrl,
+      /*
+       * Why this source is not live, in a form a reader can act on. Only
+       * the *names* of missing variables are sent — never their values,
+       * and never the values of the ones that are set.
+       */
+      blocker: blocker
+        ? {
+            reason: blocker.reason,
+            implemented: blocker.implemented,
+            nextAction: blocker.nextAction,
+            alternativeRoute: blocker.alternativeRoute ?? null,
+            checkedOn: blocker.checkedOn,
+            requiredEnv: blocker.requiredEnv ?? [],
+            missingEnv: missingCredentials(meta.id),
+          }
+        : null,
     };
   });
 

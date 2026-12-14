@@ -413,14 +413,22 @@ export class MemoryIngestionStore implements IngestionStore {
 
   /* ------------------------------ discovery ------------------------------ */
 
-  async recordDiscoveredCompany(input: DiscoveredCompanyInput): Promise<void> {
+  async recordDiscoveredCompany(
+    input: DiscoveredCompanyInput,
+  ): Promise<{ id: string; promotedAt: string | null }> {
     const existing = [...this.discovered.values()].find(
       (d) => d.careersUrl === input.careersUrl,
     );
-    if (existing) return;
+    // Re-discovering a lead returns the one already on file, including
+    // whether it has been promoted, so a second run does not create a
+    // duplicate board for the same careers URL.
+    if (existing) {
+      return { id: existing.id, promotedAt: existing.promotedAt };
+    }
 
     const id = randomUUID();
     this.discovered.set(id, { ...input, id, promotedAt: null });
+    return { id, promotedAt: null };
   }
 
   async listDiscoveredCompanies(limit = 100) {

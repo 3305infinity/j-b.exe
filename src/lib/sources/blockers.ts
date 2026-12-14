@@ -1,0 +1,313 @@
+/**
+ * Why each source that is not live is not live — in detail, and dated.
+ *
+ * ## Why this is a table and not a sentence
+ *
+ * The old model had one flat set of "awaiting authorization" ids, which
+ * flattened four genuinely different situations into one unactionable
+ * label. A source that needs a free API key the operator can create in two
+ * minutes sat beside one that would require a commercial licence, which sat
+ * beside one that has no permitted access path at all. A reader could not
+ * tell which of those they could fix, and neither could we.
+ *
+ * So every non-live source says four things: what exactly is in the way,
+ * whether the code already exists, what the next action is, and whether
+ * there is a compliant route to the same opportunities by other means.
+ *
+ * ## `checkedOn` is the point
+ *
+ * Access conditions change, and an audit note that is quietly three years
+ * stale is worse than none — it reads with the same confidence as a fresh
+ * one. Every entry records the date its robots.txt and terms were last read
+ * against the live site, so a claim here can be re-tested rather than
+ * believed.
+ */
+
+/** The states a source can be in when it is not producing listings. */
+export type BlockedStatus =
+  /** Code exists and is compliant; it needs credentials the operator can obtain. */
+  | "configuration-required"
+  /** A real, identified access path exists but needs the owner's permission. */
+  | "partnership-required"
+  /** No permitted access path was found: robots, terms or both forbid it. */
+  | "blocked"
+  /** Nothing is in the way except the work. */
+  | "not-implemented";
+
+export interface SourceBlocker {
+  status: BlockedStatus;
+  /** The specific thing in the way, stated so it can be checked. */
+  reason: string;
+  /** Whether a connector or discovery workflow already exists in this repo. */
+  implemented: boolean;
+  /** Environment variables required before this source can run. */
+  requiredEnv?: readonly string[];
+  /** What a human has to do next. Never "investigate" — an actual step. */
+  nextAction: string;
+  /** A compliant way to the same opportunities, where one exists. */
+  alternativeRoute?: string;
+  /** ISO date its robots.txt and terms were last read against the live site. */
+  checkedOn: string;
+}
+
+/**
+ * Checked on 2026-12-15 unless an entry says otherwise. Where a note
+ * contradicts an older one in git history, the newer reading won: these
+ * were re-fetched rather than carried forward.
+ */
+export const SOURCE_BLOCKERS: Record<string, SourceBlocker> = {
+  /* ------------------------------------------------------------------ *
+   * Configuration required — implemented, waiting on a key.
+   * ------------------------------------------------------------------ */
+
+  serpapi: {
+    status: "configuration-required",
+    reason:
+      "The discovery connector is written and wired into the discovery queue: it searches for ATS-hosted boards, detects which ATS each is, probes the board to confirm it answers, and records a lead. It needs a SerpApi key to make any search at all.",
+    implemented: true,
+    requiredEnv: ["SERPAPI_KEY"],
+    nextAction:
+      "Create a SerpApi account and set SERPAPI_KEY. The free tier is enough to run discovery on a weekly cadence.",
+    alternativeRoute:
+      "Wikidata discovery needs no key and already finds company domains; ATS detection then runs identically.",
+    checkedOn: "2026-12-15",
+  },
+
+  reddit: {
+    status: "configuration-required",
+    reason:
+      "The OAuth discovery connector is written: it authenticates with the official API, reads public opportunity threads, extracts employer board links, verifies each board answers, and stores Reddit only as discovery provenance. It needs a registered app's client credentials.",
+    implemented: true,
+    requiredEnv: ["REDDIT_CLIENT_ID", "REDDIT_CLIENT_SECRET"],
+    nextAction:
+      "Register a script app at reddit.com/prefs/apps and set both variables. Reddit's free tier permits this use with a descriptive User-Agent.",
+    checkedOn: "2026-12-15",
+  },
+
+  kaggle: {
+    status: "configuration-required",
+    reason:
+      "Kaggle's competitions API is official, documented and free, and returns real competition metadata. It answers 401 without a token, and tokens belong to a signed-in account — so it runs on the operator's own credentials rather than on a public feed.",
+    implemented: true,
+    requiredEnv: ["KAGGLE_USERNAME", "KAGGLE_KEY"],
+    nextAction:
+      "Download kaggle.json from your Kaggle account settings and set KAGGLE_USERNAME and KAGGLE_KEY. Use your own account; do not borrow someone else's token.",
+    checkedOn: "2026-12-15",
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Partnership required — a real path exists, permission does not.
+   * ------------------------------------------------------------------ */
+
+  hackerearth: {
+    status: "partnership-required",
+    reason:
+      "Re-checked rather than assumed, and the earlier note was wrong about the mechanics. robots.txt is `Allow: /` with narrow disallows that do not cover the challenge pages, and an unauthenticated JSON endpoint at /chrome-extension/events/ returns real hackathons with titles, URLs, status and start and end timestamps. The blocker is the terms, which are readable and say: \"Except as expressly permitted by HackerEarth, You agree that the Services are to be accessed only for You or your company's own internal business purposes.\" Republishing listings in a public catalogue is not an internal business purpose.",
+    implemented: false,
+    nextAction:
+      "Write to HackerEarth asking for express permission to index their public challenge feed, citing the open endpoint and their robots.txt. This is a one-sentence permission away from being the easiest competition source in the list.",
+    alternativeRoute:
+      "Hackathons that run on HackerEarth are usually announced by their own organisers too; those organiser pages carry the same registration link and are reachable without permission.",
+    checkedOn: "2026-12-15",
+  },
+
+  unstop: {
+    status: "partnership-required",
+    reason:
+      "robots.txt explicitly allows /api/public/*, and those endpoints do return real hackathon, internship and job JSON without authentication. Against that, the site bundle ships a blocklist of automated clients and the legal pages are JS- and cookie-gated, so the terms that would settle the question cannot be read. Permission that cannot be verified is not permission.",
+    implemented: false,
+    nextAction:
+      "Ask Unstop in writing for permission to use /api/public/*, citing their own robots.txt. Do not look for a User-Agent that gets through the blocklist.",
+    alternativeRoute:
+      "Competitions on Unstop are usually run by colleges and companies who also announce them on their own sites.",
+    checkedOn: "2026-12-11",
+  },
+
+  buddy4study: {
+    status: "partnership-required",
+    reason:
+      "Would be the single best scholarship source for Indian students, and the catalogue has zero scholarships. robots.txt is permissive, but the legal pages render client-side and return 101 bytes to an honest client, so the document that would grant or refuse permission cannot be fetched. Permissive robots plus unreadable terms is not consent: robots.txt governs crawling, not reuse.",
+    implemented: false,
+    nextAction:
+      "Write and ask for permission, or for a feed. Their scholarship data is aggregated from public schemes, so a licence is plausible.",
+    alternativeRoute:
+      "The underlying schemes are published by the governments and universities that fund them; those issuers are the better source anyway because they are canonical.",
+    checkedOn: "2026-12-15",
+  },
+
+  internshala: {
+    status: "partnership-required",
+    reason:
+      "No public API or feed. Listings are served to the site's own front end and its terms forbid automated collection.",
+    implemented: false,
+    nextAction:
+      "Approach Internshala about a partner or employer feed. They are the highest-value Indian internship source by volume.",
+    alternativeRoute:
+      "Employers posting there often run a Greenhouse, Lever or Ashby board as well; employer-first discovery reaches those directly.",
+    checkedOn: "2026-12-11",
+  },
+
+  naukri: {
+    status: "partnership-required",
+    reason:
+      "Commercial job board. Its terms forbid automated collection and its data is licensed, not published.",
+    implemented: false,
+    nextAction: "Commercial data licence, or nothing.",
+    alternativeRoute: "Employer-first discovery through company career pages.",
+    checkedOn: "2026-12-11",
+  },
+
+  linkedin: {
+    status: "partnership-required",
+    reason:
+      "Automated collection is forbidden by the user agreement, and the Talent Solutions API is partner-gated.",
+    implemented: false,
+    nextAction:
+      "LinkedIn partner programme. Not pursuable without a commercial relationship.",
+    alternativeRoute: "Employer-first discovery through company career pages.",
+    checkedOn: "2026-12-11",
+  },
+
+  indeed: {
+    status: "partnership-required",
+    reason:
+      "The former public Publisher API was retired; access is now through a partner agreement, and scraping is explicitly forbidden.",
+    implemented: false,
+    nextAction: "Indeed partner programme.",
+    alternativeRoute: "Employer-first discovery through company career pages.",
+    checkedOn: "2026-12-11",
+  },
+
+  glassdoor: {
+    status: "partnership-required",
+    reason:
+      "The public API was withdrawn. Remaining access is partner-only and the terms forbid automated collection.",
+    implemented: false,
+    nextAction: "Glassdoor partner programme.",
+    alternativeRoute: "Employer-first discovery through company career pages.",
+    checkedOn: "2026-12-11",
+  },
+
+  foundit: {
+    status: "partnership-required",
+    reason:
+      "Commercial aggregator, formerly Monster India. No public feed; terms forbid automated collection.",
+    implemented: false,
+    nextAction: "Commercial data licence.",
+    alternativeRoute: "Employer-first discovery through company career pages.",
+    checkedOn: "2026-12-11",
+  },
+
+  instahyre: {
+    status: "partnership-required",
+    reason: "Listings are visible only to signed-in candidates.",
+    implemented: false,
+    nextAction:
+      "Ask about an employer or partner feed. Automating a candidate login is not an option.",
+    alternativeRoute: "Employer-first discovery through company career pages.",
+    checkedOn: "2026-12-11",
+  },
+
+  wellfound: {
+    status: "partnership-required",
+    reason:
+      "Formerly AngelList Talent. The public API was withdrawn and listings now sit behind a signed-in session.",
+    implemented: false,
+    nextAction: "Ask about partner access.",
+    alternativeRoute:
+      "Startups listed there frequently run Greenhouse, Lever or Ashby boards.",
+    checkedOn: "2026-12-11",
+  },
+
+  cutshort: {
+    status: "partnership-required",
+    reason: "Listings require a signed-in account; no public feed.",
+    implemented: false,
+    nextAction: "Ask about partner access.",
+    alternativeRoute: "Employer-first discovery through company career pages.",
+    checkedOn: "2026-12-11",
+  },
+
+  hirist: {
+    status: "partnership-required",
+    reason:
+      "Technology-focused Indian board with no public API; terms forbid automated collection.",
+    implemented: false,
+    nextAction: "Ask about partner access.",
+    alternativeRoute: "Employer-first discovery through company career pages.",
+    checkedOn: "2026-12-11",
+  },
+
+  apna: {
+    status: "partnership-required",
+    reason: "App-first platform. No public web API; terms forbid automation.",
+    implemented: false,
+    nextAction: "Ask about partner access.",
+    alternativeRoute: "Employer-first discovery through company career pages.",
+    checkedOn: "2026-12-11",
+  },
+
+  acciojob: {
+    status: "partnership-required",
+    reason:
+      "Placement programme rather than a public board; opportunities are shown to enrolled students.",
+    implemented: false,
+    nextAction: "Ask about partner access.",
+    alternativeRoute: "Employer-first discovery through company career pages.",
+    checkedOn: "2026-12-11",
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Blocked — no permitted path found.
+   * ------------------------------------------------------------------ */
+
+  hackerrank: {
+    status: "blocked",
+    reason:
+      "Re-checked on the live robots.txt: /contests/ is disallowed, with only the bare /contests$ index allowed, and /rest/ is disallowed too. The pages that list actual contests are precisely the ones excluded, so there is nothing permitted to read.",
+    implemented: false,
+    nextAction:
+      "Nothing to build. Revisit only if HackerRank publishes a feed or relaxes robots.txt.",
+    alternativeRoute:
+      "Codeforces is already live and covers competitive programming contests under a permissive API.",
+    checkedOn: "2026-12-15",
+  },
+
+  daad: {
+    status: "blocked",
+    reason:
+      "Re-checked on the live robots.txt. The canonical scholarship-database path is allowed, but it is a client-rendered shell: the data comes from /app/bsa/api/, and /app/bsa/api/ along with every /app-* path is disallowed. Honouring robots.txt leaves an empty page to ingest.",
+    implemented: false,
+    nextAction:
+      "Ask DAAD whether they publish a dataset or feed of the Stipendiendatenbank. Do not read /app-* paths.",
+    alternativeRoute:
+      "German universities publish their own funded positions, and those pages are not excluded.",
+    checkedOn: "2026-12-15",
+  },
+
+  hiringcafe: {
+    status: "blocked",
+    reason:
+      "robots.txt allows /job/ and /jobs/ and the site publishes six sitemaps, but the server answers 403 to an honestly-identified client on those same allowed paths — including the terms page itself. The terms cannot be read, and reaching the content would mean presenting as a browser, which is working around a technical control rather than honouring a published one.",
+    implemented: false,
+    nextAction:
+      "Nothing to build. The alternative below is better and needs no permission.",
+    alternativeRoute:
+      "HiringCafe aggregates employers' own ATS boards, and those boards are already reachable directly through the Greenhouse, Ashby, Lever and SmartRecruiters connectors.",
+    checkedOn: "2026-12-11",
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Not implemented — only the work is missing.
+   * ------------------------------------------------------------------ */
+
+  freshersworld: {
+    status: "not-implemented",
+    reason:
+      "Re-checked on the live robots.txt, and it is more permissive than the rest of this section: `Allow:/` with a long disallow list. The disallow list does however cover the obvious routes into listings — /jobsearch, /jobs/jobsearch/, /jobs/jobs/, /jobs/archives/ and /jobspreview/ are all excluded — so a connector would have to work from the published sitemap index at /sitemap-index.xml and individual allowed job pages.",
+    implemented: false,
+    nextAction:
+      "Read the sitemap index, confirm which job URL patterns fall outside the disallow list, and read the terms before writing anything. Permitted-looking robots.txt is not on its own enough.",
+    checkedOn: "2026-12-15",
+  },
+};

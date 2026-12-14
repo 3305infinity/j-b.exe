@@ -39,7 +39,8 @@
     "coverage": "tsx --conditions=react-server scripts/coverage-report.ts",
     "verify:notifications": "tsx --conditions=react-server scripts/verify-notifications.ts",
     "verify:personalization": "tsx --conditions=react-server scripts/verify-personalization-e2e.ts",
-    "verify:db-retry": "tsx --conditions=react-server scripts/verify-db-retry.ts"
+    "verify:db-retry": "tsx --conditions=react-server scripts/verify-db-retry.ts",
+    "verify:sources": "tsx --conditions=react-server scripts/verify-sources.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

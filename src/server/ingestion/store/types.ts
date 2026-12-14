@@ -237,7 +237,17 @@ export interface IngestionStore {
   ): Promise<void>;
 
   /* --- discovery --- */
-  recordDiscoveredCompany(input: DiscoveredCompanyInput): Promise<void>;
+  /**
+   * Record a lead, returning its id so the caller can promote it.
+   *
+   * It used to return void, which meant discovery could only ever fill a
+   * table someone had to come and read: leads were verified and then sat
+   * there, and nothing a discovery source found ever became a listing
+   * without a human clicking. The id is what closes that loop.
+   */
+  recordDiscoveredCompany(
+    input: DiscoveredCompanyInput,
+  ): Promise<{ id: string; promotedAt: string | null }>;
   listDiscoveredCompanies(limit?: number): Promise<
     (DiscoveredCompanyInput & { id: string; promotedAt: string | null })[]
   >;

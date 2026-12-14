@@ -7,6 +7,7 @@ import { mlhConnector } from "@/server/ingestion/connectors/mlh";
 import { arbeitnowConnector } from "@/server/ingestion/connectors/arbeitnow";
 import { hnHiringConnector } from "@/server/ingestion/connectors/hnhiring";
 import { jobicyConnector } from "@/server/ingestion/connectors/jobicy";
+import { kaggleConnector } from "@/server/ingestion/connectors/kaggle";
 import { remotiveConnector } from "@/server/ingestion/connectors/remotive";
 import { topcoderConnector } from "@/server/ingestion/connectors/topcoder";
 import { greenhouseConnector } from "@/server/ingestion/connectors/greenhouse";
@@ -42,6 +43,10 @@ const IMPLEMENTED: JobConnector[] = [
   // smaller platform than it was — but they are of a kind nothing else
   // here carries.
   topcoderConnector,
+  // Data-science competitions. Runs only on the operator's own free API
+  // token, so it stays `configuration-required` rather than live until
+  // KAGGLE_USERNAME and KAGGLE_KEY are set.
+  kaggleConnector,
   // Remote-first jobs, which the company-by-company ATS boards reach only
   // by accident.
   remotiveConnector,

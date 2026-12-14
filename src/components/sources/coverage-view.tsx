@@ -39,6 +39,17 @@ interface SourceReport {
   accessRequirement: string | null;
   complianceNote: string;
   docsUrl?: string;
+  /** Why this source is not live, and what would change that. */
+  blocker: {
+    reason: string;
+    implemented: boolean;
+    nextAction: string;
+    alternativeRoute: string | null;
+    checkedOn: string;
+    requiredEnv: string[];
+    /** Names only. The API never sends a credential's value. */
+    missingEnv: string[];
+  } | null;
 }
 
 interface CoverageResponse {
@@ -51,7 +62,14 @@ const TONE: Record<CoverageStatus, string> = {
   live: "border-emerald-400/30 bg-emerald-400/10 text-ok",
   partial: "border-amber-400/30 bg-amber-400/10 text-warn",
   discovery: "border-brand/35 bg-brand/15 text-brand-sky",
-  "awaiting-authorization": "border-line bg-foreground/[0.05] text-muted",
+  /*
+    Configuration is the one state on this page a reader can act on
+    themselves, so it gets a colour rather than the grey the other
+    blocked states share.
+  */
+  "configuration-required": "border-sky-400/30 bg-sky-400/10 text-brand-sky",
+  "partnership-required": "border-line bg-foreground/[0.05] text-muted",
+  blocked: "border-line bg-foreground/[0.05] text-muted",
   "not-implemented": "border-line bg-foreground/[0.03] text-muted-2",
 };
 
@@ -99,6 +117,55 @@ function Row({ source }: { source: SourceReport }) {
       <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted-2">
         {source.complianceNote}
       </p>
+
+      {/*
+        What would actually change this source's state.
+
+        A reader of this page — and the person operating the deployment —
+        wants to know two different things: whether the code exists, and
+        what the next move is. Those used to be buried in one paragraph of
+        prose, so "needs a free API key" and "needs a commercial licence"
+        read identically.
+
+        Only the *names* of missing variables appear. The API sends no
+        values, and a name is what an operator needs to go and set one.
+      */}
+      {source.blocker && source.status !== "live" && (
+        <div className="mt-3 space-y-1.5 rounded-lg border border-line bg-foreground/[0.02] p-3">
+          <p className="text-[11.5px] leading-relaxed text-muted">
+            {source.blocker.reason}
+          </p>
+
+          <p className="text-[11.5px] text-muted-2">
+            <span className="text-foreground">
+              {source.blocker.implemented
+                ? "Connector written"
+                : "No connector yet"}
+            </span>
+            {source.blocker.missingEnv.length > 0 && (
+              <>
+                {" · needs "}
+                <code className="font-mono text-[11px] text-foreground">
+                  {source.blocker.missingEnv.join(", ")}
+                </code>
+              </>
+            )}
+            {` · access checked ${source.blocker.checkedOn}`}
+          </p>
+
+          <p className="text-[11.5px] leading-relaxed text-muted-2">
+            <span className="text-foreground">Next: </span>
+            {source.blocker.nextAction}
+          </p>
+
+          {source.blocker.alternativeRoute && (
+            <p className="text-[11.5px] leading-relaxed text-muted-2">
+              <span className="text-foreground">Meanwhile: </span>
+              {source.blocker.alternativeRoute}
+            </p>
+          )}
+        </div>
+      )}
 
       {source.docsUrl && (
         <a

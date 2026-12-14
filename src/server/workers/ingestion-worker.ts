@@ -137,6 +137,45 @@ export function startExpiryWorker(): Worker | null {
   );
 }
 
+/**
+ * How many newly discovered boards one discovery run may register.
+ *
+ * Discovery used to end at the `DiscoveredCompany` table: leads were
+ * found, probed, written down, and then nothing happened to them unless a
+ * human opened the admin page and clicked promote. So a "discovery"
+ * source could run for months and contribute exactly zero listings, which
+ * is both the opposite of what it is for and indistinguishable from it
+ * being broken.
+ *
+ * Promoting automatically closes that loop, but it is also the one step
+ * here that writes something the scheduler will act on forever after, so
+ * it is capped. A run that suddenly finds four hundred boards is far more
+ * likely to be a changed search result page than four hundred new
+ * employers, and the cap turns that into a slow ramp instead of a flood.
+ * Anything above the cap stays on file and is promoted by the next run.
+ */
+const MAX_PROMOTIONS_PER_RUN = 25;
+
+/**
+ * Turn one verified lead into a real board, once.
+ *
+ * Returns whether it promoted. A lead that was already promoted is left
+ * alone — `recordDiscoveredCompany` upserts on the careers URL, so a
+ * rediscovered company comes back with its original `promotedAt` and does
+ * not get a second board.
+ */
+async function promoteLead(
+  store: Awaited<ReturnType<typeof createStore>>,
+  ref: { id: string; promotedAt: string | null },
+  promotedSoFar: number,
+): Promise<boolean> {
+  if (ref.promotedAt !== null) return false;
+  if (promotedSoFar >= MAX_PROMOTIONS_PER_RUN) return false;
+
+  const board = await store.promoteDiscoveredCompany(ref.id);
+  return board !== null;
+}
+
 export function startDiscoveryWorker(): Worker | null {
   const connection = getRedis();
   if (!connection) return null;
@@ -164,6 +203,7 @@ export function startDiscoveryWorker(): Worker | null {
         });
 
         let recorded = 0;
+        let promoted = 0;
         for (const lead of leads) {
           // Only record leads whose board actually answers — an unverified
           // guess would create a board that fails on every sync.
@@ -172,15 +212,16 @@ export function startDiscoveryWorker(): Worker | null {
             : { ok: false };
           if (!verified.ok) continue;
 
-          await store.recordDiscoveredCompany({
+          const ref = await store.recordDiscoveredCompany({
             ...lead,
             discoveredVia: "serpapi",
             evidence: lead.evidence,
           });
           recorded++;
+          if (await promoteLead(store, ref, promoted)) promoted++;
         }
 
-        return { found: leads.length, recorded, warnings };
+        return { found: leads.length, recorded, promoted, warnings };
       }
 
       if (!isRedditConfigured()) {
@@ -197,11 +238,12 @@ export function startDiscoveryWorker(): Worker | null {
       });
 
       let recorded = 0;
+      let promoted = 0;
       for (const lead of leads) {
         const verified = await probe(lead.detectedAts, lead.detectedBoardId);
         if (!verified.ok) continue;
 
-        await store.recordDiscoveredCompany({
+        const ref = await store.recordDiscoveredCompany({
           name: lead.detectedBoardId,
           careersUrl: lead.careersUrl,
           detectedAts: lead.detectedAts,
@@ -211,9 +253,10 @@ export function startDiscoveryWorker(): Worker | null {
           evidence: lead.evidence,
         });
         recorded++;
+        if (await promoteLead(store, ref, promoted)) promoted++;
       }
 
-      return { found: leads.length, recorded, warnings };
+      return { found: leads.length, recorded, promoted, warnings };
     },
     { connection, concurrency: 1, prefix: QUEUE_PREFIX, ...WORKER_TUNING },
   );
