@@ -46,6 +46,25 @@ export const SCOPE_HINT: Record<LocationScope, string> = {
   all: "No location restriction",
 };
 
+/**
+ * The scopes a reader can actually tick.
+ *
+ * "all" is not one of them. In a multi-select it is not a choice but the
+ * absence of one — an empty selection — and offering it as a fourth box
+ * would let someone tick "All locations" *and* "India" and reasonably
+ * expect something coherent back. It stays in `LOCATION_SCOPES` because
+ * the panel still draws a row for it (the row that clears the others) and
+ * because `?scope=all` in an older link must still parse.
+ *
+ * Worth knowing when reading the counts: these three do **not** add up to
+ * "All locations". `india` and `global` both test a country that was
+ * successfully parsed, so a listing whose country could not be resolved is
+ * in neither — around 2,700 of them. Ticking all three is therefore a
+ * narrower search than ticking none, which is unusual enough to be worth
+ * saying out loud in the panel.
+ */
+export const SELECTABLE_SCOPES = ["india", "remote-india", "global"] as const;
+
 export interface Filters {
   q: string;
   types: string[];
@@ -54,14 +73,14 @@ export interface Filters {
   /** Exact country names, e.g. ["India"]. */
   countries: string[];
   /**
-   * Coarse India-first location scope: "", "india", "remote-india",
-   * "global" or "all".
+   * Coarse India-first location scopes, OR-ed together: any of "india",
+   * "remote-india", "global". Empty means no location restriction.
    *
    * Distinct from `countries`, which matches the parsed country exactly.
    * This also expresses "remote, and the employer named India", which no
    * country value can — a remote listing has no country of its own.
    */
-  scope: string;
+  scopes: string[];
   location: string;
   /** Company *slug*, not its display name — the API filters on slug. */
   company: string;
@@ -95,7 +114,7 @@ export const EMPTY_FILTERS: Filters = {
   modes: [],
   roleCategories: [],
   countries: [],
-  scope: "",
+  scopes: [],
   location: "",
   company: "",
   skills: [],
@@ -157,7 +176,15 @@ export function parseFilters(params: URLSearchParams): Filters {
     modes: list(params, KEYS.modes),
     roleCategories: list(params, KEYS.roleCategories),
     countries: list(params, KEYS.countries),
-    scope: params.get(KEYS.scope) ?? "",
+    /*
+     * A value the server does not recognise is dropped rather than guessed
+     * at. That includes the legacy `scope=all`, which becomes an empty
+     * selection — the same breadth it always meant, so old links still
+     * open on the same results.
+     */
+    scopes: list(params, KEYS.scope).filter((s) =>
+      (SELECTABLE_SCOPES as readonly string[]).includes(s),
+    ),
     location: params.get(KEYS.location) ?? "",
     company: params.get(KEYS.company) ?? "",
     skills: list(params, KEYS.skills),
@@ -191,8 +218,8 @@ export function serializeFilters(f: Filters): string {
   if (f.roleCategories.length)
     p.set(KEYS.roleCategories, f.roleCategories.join(","));
   if (f.countries.length) p.set(KEYS.countries, f.countries.join(","));
-  // "all" is the default breadth, so it is left out of the URL.
-  if (f.scope && f.scope !== "all") p.set(KEYS.scope, f.scope);
+  // An empty selection is the default breadth, so it stays out of the URL.
+  if (f.scopes.length) p.set(KEYS.scope, f.scopes.join(","));
   if (f.skills.length) p.set(KEYS.skills, f.skills.join(","));
   if (f.batches.length) p.set(KEYS.batches, f.batches.join(","));
   if (f.degrees.length) p.set(KEYS.degrees, f.degrees.join(","));
@@ -224,7 +251,7 @@ export function countActiveFilters(f: Filters): number {
   n += f.modes.length;
   n += f.roleCategories.length;
   n += f.countries.length;
-  if (f.scope && f.scope !== "all") n++;
+  n += f.scopes.length;
   n += f.skills.length;
   n += f.batches.length;
   n += f.degrees.length;

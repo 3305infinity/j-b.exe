@@ -1,9 +1,13 @@
-import { LOCATION_SCOPES, type LocationScope } from "@/lib/explore-filters";
+import { SELECTABLE_SCOPES, type LocationScope } from "@/lib/explore-filters";
 import type { CatalogQuery } from "@/server/catalog/types";
 
 // The scope vocabulary is defined once, in the module the browser also
 // imports, so the URL the client writes is always one the server parses.
-export { LOCATION_SCOPES, SCOPE_LABEL } from "@/lib/explore-filters";
+export {
+  LOCATION_SCOPES,
+  SELECTABLE_SCOPES,
+  SCOPE_LABEL,
+} from "@/lib/explore-filters";
 export type { LocationScope } from "@/lib/explore-filters";
 
 /**
@@ -26,17 +30,22 @@ export interface ExploreFilters extends CatalogQuery {
    */
   countries?: string[];
   /**
-   * India-first location scope, coarser than a country filter.
+   * India-first location scopes, coarser than a country filter. Several
+   * may be given, and they are OR-ed: a listing matching any one of them
+   * is kept.
    *
    *  - `india`        — based in India
    *  - `remote-india` — remote **and** the employer named India
    *  - `global`       — outside India
-   *  - `all`          — no location restriction
+   *
+   * Empty or absent means no location restriction. `all` is accepted from
+   * older links and means exactly that, so it is dropped on the way in
+   * rather than carried as a fourth value.
    *
    * `remote-india` never infers from the word "remote" alone; see the
    * clause in `./where` for why that distinction is load-bearing.
    */
-  scope?: LocationScope;
+  scopes?: LocationScope[];
   roleCategories?: string[];
   gradBatches?: number[];
   degrees?: string[];
@@ -101,13 +110,17 @@ export function parseExploreFilters(params: URLSearchParams): ExploreFilters {
     location: params.get("loc")?.trim() || undefined,
     roleCategories: list(params, "role"),
     countries: list(params, "country"),
-    scope: (() => {
-      const raw = params.get("scope")?.trim();
-      // An unrecognised scope is dropped rather than guessed at — a typo in
-      // a shared URL should widen the results, not silently narrow them.
-      return raw && (LOCATION_SCOPES as readonly string[]).includes(raw)
-        ? (raw as LocationScope)
-        : undefined;
+    scopes: (() => {
+      /*
+       * An unrecognised scope is dropped rather than guessed at — a typo in
+       * a shared URL should widen the results, not silently narrow them.
+       * `all` is recognised and means "no restriction", so it drops out
+       * here too and an older `?scope=all` link keeps working.
+       */
+      const chosen = (list(params, "scope") ?? []).filter((s) =>
+        (SELECTABLE_SCOPES as readonly string[]).includes(s),
+      ) as LocationScope[];
+      return chosen.length > 0 ? chosen : undefined;
     })(),
     gradBatches: batches && batches.length > 0 ? batches : undefined,
     degrees: list(params, "degree"),
@@ -133,8 +146,8 @@ export function countActiveFilters(f: ExploreFilters): number {
   n += f.modes?.length ?? 0;
   n += f.roleCategories?.length ?? 0;
   n += f.countries?.length ?? 0;
-  // "All locations" is the absence of a restriction, so it is not a filter.
-  if (f.scope && f.scope !== "all") n++;
+  // An empty selection is the absence of a restriction, not a filter.
+  n += f.scopes?.length ?? 0;
   n += f.requiredSkillIds?.length ?? 0;
   n += f.gradBatches?.length ?? 0;
   n += f.degrees?.length ?? 0;

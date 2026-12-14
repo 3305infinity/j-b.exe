@@ -125,39 +125,64 @@ export function buildWhere(
    * qualify. That is deliberately strict, and it undercounts — the
    * alternative overcounts, and overcounting here wastes applications.
    */
-  if (filters.scope && filters.scope !== "all") {
-    if (filters.scope === "india") {
-      and.push({ country: "India" });
-    } else if (filters.scope === "remote-india") {
-      and.push({ mode: "REMOTE" as never });
-      and.push({
-        OR: [
-          { country: "India" },
-          /*
-           * Substring matching on "india" also matches Indiana and
-           * Indianapolis, so a remote role in the American Midwest would
-           * be offered to someone filtering for roles open to India. No
-           * row trips it today — the Indianapolis listings in the
-           * catalogue are all on-site — but the filter would be wrong the
-           * first time one of them went remote, and silently so.
-           *
-           * Excluding the collision is enough: "Indiana" is the only
-           * place name in common use that contains "India", and
-           * "Indianapolis" contains "Indiana".
-           */
+  if (filters.scopes?.length) {
+    /*
+     * Several scopes are a union, not an intersection: ticking India and
+     * Global asks for either, which is what a reader ticking two boxes
+     * means every other time in this panel.
+     *
+     * Each scope becomes one self-contained clause so they can be OR-ed.
+     * `remote-india` is the reason that matters — it is two conditions
+     * (remote, and names India) that have to stay welded together. Pushed
+     * as two separate `and` entries, as they were when only one scope
+     * could be chosen, "remote" would leak out and apply to every other
+     * selected scope, quietly turning India into remote-India.
+     */
+    const clauses = filters.scopes.map((scope): Prisma.OpportunityWhereInput => {
+      if (scope === "india") return { country: "India" };
+
+      if (scope === "global") {
+        // Everything that is not India-based. Explicitly not "everything":
+        // a user who picked Global is asking to look outside India.
+        return { NOT: { country: "India" } };
+      }
+
+      return {
+        AND: [
+          { mode: "REMOTE" as never },
           {
-            AND: [
-              { location: { contains: "india", mode: "insensitive" } },
-              { NOT: { location: { contains: "indiana", mode: "insensitive" } } },
+            OR: [
+              { country: "India" },
+              /*
+               * Substring matching on "india" also matches Indiana and
+               * Indianapolis, so a remote role in the American Midwest
+               * would be offered to someone filtering for roles open to
+               * India. No row trips it today — the Indianapolis listings
+               * in the catalogue are all on-site — but the filter would
+               * be wrong the first time one of them went remote, and
+               * silently so.
+               *
+               * Excluding the collision is enough: "Indiana" is the only
+               * place name in common use that contains "India", and
+               * "Indianapolis" contains "Indiana".
+               */
+              {
+                AND: [
+                  { location: { contains: "india", mode: "insensitive" } },
+                  {
+                    NOT: {
+                      location: { contains: "indiana", mode: "insensitive" },
+                    },
+                  },
+                ],
+              },
             ],
           },
         ],
-      });
-    } else if (filters.scope === "global") {
-      // Everything that is not India-based. Explicitly not "everything":
-      // a user who picked Global is asking to look outside India.
-      and.push({ NOT: { country: "India" } });
-    }
+      };
+    });
+
+    and.push(clauses.length === 1 ? clauses[0]! : { OR: clauses });
   }
 
   if (filters.location) {

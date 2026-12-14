@@ -5,7 +5,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { getPrisma } from "@/server/db";
 import { PrismaCatalogRepository } from "@/server/catalog/prisma-catalog";
 import type { CatalogPage } from "@/server/catalog/types";
-import { LOCATION_SCOPES } from "@/lib/explore-filters";
+import { SELECTABLE_SCOPES } from "@/lib/explore-filters";
 import type { ExploreFilters } from "@/server/catalog/query";
 import { searchIds } from "@/server/catalog/search";
 import { VISIBLE_PUBLIC, buildWhere } from "@/server/catalog/where";
@@ -273,9 +273,11 @@ export async function exploreFacets(client?: PrismaClient) {
        * number that does not match what the user then sees.
        */
       Promise.all(
-        LOCATION_SCOPES.filter((s) => s !== "all").map(async (scope) => ({
+        SELECTABLE_SCOPES.map(async (scope) => ({
           value: scope,
-          count: await db.opportunity.count({ where: buildWhere({ scope }) }),
+          count: await db.opportunity.count({
+            where: buildWhere({ scopes: [scope] }),
+          }),
         })),
       ),
     ]);

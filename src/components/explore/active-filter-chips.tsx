@@ -93,15 +93,19 @@ export function ActiveFilterChips({ facets }: { facets?: Facets }) {
     });
   });
 
-  // Clearing the scope chip returns to "all locations", which is the
-  // absence of a restriction rather than a fourth choice.
-  if (filters.scope && filters.scope !== "all")
+  /*
+   * One chip per selected scope, each clearing only itself. Clearing the
+   * last one returns to "all locations", which is the absence of a
+   * restriction rather than a fourth choice.
+   */
+  filters.scopes.forEach((s) =>
     chips.push({
-      key: "scope",
-      label:
-        SCOPE_LABEL[filters.scope as LocationScope] ?? filters.scope,
-      clear: () => setFilters({ scope: "" }),
-    });
+      key: `scope:${s}`,
+      label: SCOPE_LABEL[s as LocationScope] ?? s,
+      clear: () =>
+        setFilters({ scopes: filters.scopes.filter((v) => v !== s) }),
+    }),
+  );
 
   filters.countries.forEach((c) =>
     chips.push({

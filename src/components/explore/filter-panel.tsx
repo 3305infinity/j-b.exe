@@ -15,9 +15,9 @@ import { useFilters } from "@/hooks/use-filters";
 import type { Facets } from "@/lib/api";
 import { toDbEnum } from "@/lib/enums";
 import {
-  LOCATION_SCOPES,
   SCOPE_HINT,
   SCOPE_LABEL,
+  SELECTABLE_SCOPES,
 } from "@/lib/explore-filters";
 import {
   BRANCHES,
@@ -173,9 +173,6 @@ export function FilterPanel({
     return [...india, ...rest];
   }, [facets]);
 
-  // "" and "all" both mean no restriction, so neither counts as a filter.
-  const scopeActive = Boolean(filters.scope) && filters.scope !== "all";
-
   // The slider needs concrete numbers; the filter itself stays nullable so
   // "no floor set" and "a floor of ₹0" remain different things.
   const minStipend = filters.minStipend ?? 0;
@@ -290,12 +287,12 @@ export function FilterPanel({
         */}
         <Group
           title="Location scope"
-          count={scopeActive ? 1 : 0}
+          count={filters.scopes.length}
           defaultOpen
         >
-          <div role="radiogroup" aria-label="Location scope" className="space-y-1">
-            {LOCATION_SCOPES.map((s) => {
-              const checked = (filters.scope || "all") === s;
+          <div className="space-y-1">
+            {SELECTABLE_SCOPES.map((s) => {
+              const checked = filters.scopes.includes(s);
               const found = facets?.scopes?.find((f) => f.value === s)?.count;
               return (
                 <label
@@ -303,11 +300,16 @@ export function FilterPanel({
                   className="flex cursor-pointer items-start gap-2.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-foreground/[0.03]"
                 >
                   <input
-                    type="radio"
-                    name="location-scope"
+                    type="checkbox"
                     value={s}
                     checked={checked}
-                    onChange={() => setFilters({ scope: s })}
+                    onChange={() =>
+                      setFilters({
+                        scopes: checked
+                          ? filters.scopes.filter((v) => v !== s)
+                          : [...filters.scopes, s],
+                      })
+                    }
                     className="mt-[3px] size-3.5 shrink-0 accent-brand"
                   />
                   <span className="min-w-0">
@@ -326,11 +328,46 @@ export function FilterPanel({
                 </label>
               );
             })}
+
+            {/*
+              "All locations" is not a fourth box but the absence of the
+              other three, so it is a button that clears them rather than a
+              checkbox that could be ticked alongside its own opposites.
+              Kept visible because an empty selection is genuinely broader
+              than ticking all three — see SELECTABLE_SCOPES — and a reader
+              who has narrowed the list needs an obvious way back.
+            */}
+            <button
+              type="button"
+              onClick={() => setFilters({ scopes: [] })}
+              aria-pressed={filters.scopes.length === 0}
+              disabled={filters.scopes.length === 0}
+              className="flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-foreground/[0.03] disabled:cursor-default disabled:hover:bg-transparent"
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "mt-[3px] size-3.5 shrink-0 rounded-[3px] border",
+                  filters.scopes.length === 0
+                    ? "border-brand bg-brand"
+                    : "border-line-strong",
+                )}
+              />
+              <span className="min-w-0">
+                <span className="block text-[12.5px] text-foreground">
+                  {SCOPE_LABEL.all}
+                </span>
+                <span className="block text-[11.5px] leading-snug text-muted-2">
+                  {SCOPE_HINT.all}
+                </span>
+              </span>
+            </button>
           </div>
           <p className="mt-2 text-[11.5px] leading-relaxed text-muted-2">
-            A role being remote is not evidence that the employer hires from
-            India, so “Remote — open to India” matches only listings that say
-            India themselves. It undercounts on purpose.
+            Tick more than one to widen the search. A role being remote is not
+            evidence that the employer hires from India, so “Remote — open to
+            India” matches only listings that say India themselves. It
+            undercounts on purpose.
           </p>
         </Group>
 

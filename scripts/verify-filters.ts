@@ -50,9 +50,30 @@ function params(query: string): URLSearchParams {
 }
 
 /** Flattens the AND array so a test can look for one specific condition. */
+/**
+ * Every condition in the clause, with nested `AND`s flattened.
+ *
+ * A nested AND is logically flat, so flattening loses nothing — and it is
+ * needed because a scope now builds one self-contained clause rather than
+ * pushing its parts onto the top level. `OR` is deliberately *not*
+ * flattened: an alternative is not a requirement, and collapsing the two
+ * would let a test pass on a clause that merely mentions a condition
+ * somewhere rather than demanding it.
+ */
 function conditions(where: ReturnType<typeof buildWhere>): unknown[] {
-  const and = (where as { AND?: unknown[] }).AND;
-  return Array.isArray(and) ? and : [];
+  const out: unknown[] = [];
+  const walk = (node: unknown) => {
+    if (!node || typeof node !== "object") return;
+    const and = (node as { AND?: unknown }).AND;
+    if (Array.isArray(and)) {
+      for (const child of and) {
+        out.push(child);
+        walk(child);
+      }
+    }
+  };
+  walk(where);
+  return out;
 }
 
 function find(
@@ -358,16 +379,28 @@ section("Location scope");
   // A typo in a shared URL should widen the results, not silently narrow
   // them to something nobody chose.
   const typo = parseExploreFilters(params("scope=indai"));
-  check("an unrecognised scope is dropped, not guessed", typo.scope === undefined);
+  check("an unrecognised scope is dropped, not guessed", typo.scopes === undefined);
   check(
     "an unrecognised scope adds no clause",
     JSON.stringify(buildWhere(typo)) === JSON.stringify(none),
+  );
+
+  // A typo alongside a real value must not take the real one down with it.
+  const mixed = parseExploreFilters(params("scope=india,indai"));
+  check(
+    "a typo beside a real scope keeps the real one",
+    JSON.stringify(mixed.scopes) === JSON.stringify(["india"]),
+    JSON.stringify(mixed.scopes),
   );
 }
 
 {
   const f = parseExploreFilters(params("scope=india"));
   check("a scope counts as one active filter", countActiveFilters(f) === 1);
+  check(
+    "two scopes count as two active filters",
+    countActiveFilters(parseExploreFilters(params("scope=india,global"))) === 2,
+  );
   check(
     "all-locations is not counted as a filter",
     countActiveFilters(parseExploreFilters(params("scope=all"))) === 0,
@@ -378,20 +411,73 @@ section("Location scope");
   // The browser and the API have to agree on the vocabulary, or a scope the
   // user picked would be dropped on arrival.
   for (const scope of ["india", "remote-india", "global"]) {
-    const serialized = serializeFilters({ ...EMPTY_FILTERS, scope });
+    const serialized = serializeFilters({ ...EMPTY_FILTERS, scopes: [scope] });
     const server = parseExploreFilters(new URLSearchParams(serialized));
     check(
       `client scope "${scope}" survives the trip to the server parser`,
-      server.scope === scope,
+      JSON.stringify(server.scopes) === JSON.stringify([scope]),
       serialized,
     );
   }
 
-  const allScope = serializeFilters({ ...EMPTY_FILTERS, scope: "all" });
+  const several = serializeFilters({
+    ...EMPTY_FILTERS,
+    scopes: ["india", "remote-india"],
+  });
+  check(
+    "several scopes travel as one comma-separated key",
+    several === "scope=india%2Cremote-india",
+    several,
+  );
+  check(
+    "and come back as both",
+    JSON.stringify(
+      parseExploreFilters(new URLSearchParams(several)).scopes,
+    ) === JSON.stringify(["india", "remote-india"]),
+  );
+
+  const allScope = serializeFilters({ ...EMPTY_FILTERS, scopes: [] });
   check(
     "all-locations is left out of the URL",
     allScope === "",
     allScope,
+  );
+
+  /*
+   * An older shared link said `scope=all`, which meant no restriction.
+   * It has to keep meaning that rather than becoming an unknown value.
+   */
+  const legacy = parseExploreFilters(params("scope=all"));
+  check("a legacy scope=all link still means no restriction", legacy.scopes === undefined);
+}
+
+{
+  /*
+   * Several scopes are a union. The guard that matters is that
+   * `remote-india`'s two halves stay welded: if "remote" leaked out of its
+   * clause it would apply to every other selected scope too, turning
+   * "India or remote-open-to-India" into "remote India only".
+   */
+  const both = buildWhere(parseExploreFilters(params("scope=india,remote-india")));
+  const json = JSON.stringify(both);
+  check(
+    "two scopes produce one OR, not two ANDs",
+    json.includes('"OR"'),
+  );
+  const topLevel = (both.AND as unknown[]) ?? [];
+  const remoteAtTopLevel = topLevel.some(
+    (c) => JSON.stringify(c) === JSON.stringify({ mode: "REMOTE" }),
+  );
+  check(
+    "remote stays inside its own scope rather than applying to all of them",
+    !remoteAtTopLevel,
+  );
+
+  // One scope should look exactly as it did before multi-select existed.
+  const single = buildWhere(parseExploreFilters(params("scope=india")));
+  check(
+    "a single scope adds no needless OR wrapper",
+    !JSON.stringify(single).includes('"OR"'),
   );
 }
 
