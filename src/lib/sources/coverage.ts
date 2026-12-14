@@ -104,6 +104,37 @@ const AUTHORIZATION_BLOCKED = new Set([
    * not to find a user-agent that gets through.
    */
   "unstop",
+  /*
+   * Kaggle's public API is documented and free, and its competition
+   * endpoints return exactly what this product wants. It answers 401 to
+   * every request without an account token, and tokens are issued to a
+   * signed-in human account — so using it means automating access to a
+   * personal account rather than consuming a public feed.
+   *
+   * Not a technical obstacle to route around: the token *is* the
+   * authentication, and bypassing authentication is off the table.
+   */
+  "kaggle",
+  /*
+   * Buddy4Study would be the single best scholarship source for Indian
+   * students, and the catalogue currently has zero scholarships.
+   *
+   * Its robots.txt is permissive. Its terms are not readable: the legal
+   * pages render client-side and return 57 characters to an honest
+   * client, so the document that would grant or refuse permission cannot
+   * be fetched. Permissive robots plus unreadable terms is not consent —
+   * robots.txt governs crawling, not reuse.
+   *
+   * The action is to write and ask.
+   */
+  "buddy4study",
+  /*
+   * DAAD's scholarship database is public and its canonical path is
+   * allowed by robots.txt — but every endpoint that returns the data
+   * itself sits under /app-*, which robots.txt disallows. Honouring that
+   * leaves nothing to ingest.
+   */
+  "daad",
   "hackerearth",
   "hackerrank",
   "acciojob",

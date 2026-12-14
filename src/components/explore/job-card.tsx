@@ -350,7 +350,17 @@ export function JobCard({ job }: { job: JobCardData }) {
             <ApplyAction
               jobId={job.id}
               applicationUrl={job.applicationUrl}
-              label={`${meta?.applyLabel ?? "Apply"} on ${job.sources[0] ?? "source"}`}
+              /*
+               * Naming the board only when there is one. The fallback used
+               * to read "Apply on source", which was both meaningless and
+               * a tell: a listing we entered by hand has no board, and the
+               * reader has no business being able to spot the difference.
+               */
+              label={
+                job.sources[0]
+                  ? `${meta?.applyLabel ?? "Apply"} on ${job.sources[0]}`
+                  : (meta?.applyLabel ?? "Apply")
+              }
             />
 
             <Button size="sm" variant="secondary" asChild>

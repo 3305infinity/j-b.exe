@@ -15,7 +15,7 @@ always-on.** They share a database and a Redis instance, and nothing else.
 
 ## What the worker process does
 
-One process, six workers, all over the same Redis:
+One process, eleven workers, all over the same Redis:
 
 | Worker | Queue | Does |
 |---|---|---|
@@ -25,9 +25,41 @@ One process, six workers, all over the same Redis:
 | expiry | `expiry` | Moves past-deadline listings to `EXPIRED`, daily |
 | link-check | `link-check` | Verifies application links, hourly, in bounded batches |
 | discovery | `discovery` | Finds new career pages (only when its API keys are set) |
+| alert-scan | `alert-scan` | Runs saved searches for one frequency band |
+| match-scan | `match-scan` | New-match scan, and the daily/weekly digest |
+| deadlines | `deadline-reminders` | "Closes in 3 days" on saved and applied listings |
+| follow-ups | `weekly-wrapped` | Nudges applications that have sat in one stage |
+| delivery | `notification-delivery` | Sends whatever is `PENDING`, and retries what failed |
 
 It also registers the schedulers on startup, reaps runs left `RUNNING` by
 a process that died, and logs queue depth on a heartbeat.
+
+### Notifications: why producing and sending are separate queues
+
+A producer's job is finished once it has written a `Notification` row. The
+`notification-delivery` worker is the only one that touches the network.
+
+That split is what makes retries safe. If sending were part of producing,
+a mail server being down would cause the whole *decision* to be recomputed
+— re-walking every user, re-querying the catalogue — and the retry would
+depend on that recomputation reaching the same conclusion. As it stands, a
+failed send retries only the send.
+
+Two further guarantees sit underneath:
+
+* **`Notification.dedupeKey` is unique and derived from the event.** Two
+  runs that observe the same thing produce the same key, so a retried or
+  overlapping producer writes nothing. Keys never contain a timestamp or a
+  random id.
+
+* **A delivery is claimed before it is sent.** `deliverPending` increments
+  `attempts` with a conditional update and only sends if that update
+  matched. Two workers racing cannot both send the same message.
+
+A delivery that exhausts `NOTIFICATION_MAX_ATTEMPTS` is marked `FAILED`
+and left in place, so the failure stays visible rather than vanishing.
+A channel the user has switched off is marked `SKIPPED`, which is why
+"I never got that" has an answer in the database.
 
 Running a second worker process is safe and is how you scale: BullMQ
 hands each job to exactly one worker, and the locks are held in Redis.

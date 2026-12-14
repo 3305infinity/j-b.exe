@@ -1,0 +1,91 @@
+
+> j_b@0.1.0 coverage
+> tsx --conditions=react-server scripts/coverage-report.ts
+
+
+=== J*B Finder coverage ===
+
+Unique active opportunities   12322
+  rows in the table           12963 (incl. 641 closed, 0 expired)
+
+--- By category ---
+
+Jobs (full/part time)         11477    93.1%  ████████████████████████████████████████
+Internships                     449     3.6%  ████
+Hackathons & buildathons        133     1.1%  █
+Competitions                      4     0.0%  
+Scholarships                      0     0.0%  
+Fellowships                       9     0.1%  
+Research                        118     1.0%  █
+Programmes                      132     1.1%  █
+
+--- India ---
+
+India-based                       871  7.1%
+Remote, stated open to India       67  0.5%
+Remote, India not stated         3076  (eligibility unknown, not assumed)
+
+--- Sources ---
+
+source                touched   sole  boards  last success      status
+acciojob                    0      0       0  never             disabled
+apna                        0      0       0  never             disabled
+arbeitnow                1944   1929       1  2026-12-10 12:40  STALE 97h
+ashby                    2576   2563      34  2026-12-10 13:31  STALE 96h
+buddy4study                 0      0       0  never             disabled
+codeforces                  3      3       1  2026-12-12 08:58  STALE 53h
+cutshort                    0      0       0  never             disabled
+devfolio                   21     21       1  2026-12-10 13:31  STALE 96h
+devpost                    64     64       1  2026-12-10 13:32  STALE 96h
+foundit                     0      0       0  never             disabled
+freshersworld               0      0       0  never             disabled
+glassdoor                   0      0       0  never             disabled
+greenhouse               4669   4667      55  2026-12-12 06:52  STALE 55h
+hackerearth                 0      0       0  never             disabled
+hackerrank                  0      0       0  never             disabled
+hiringcafe                  0      0       0  never             disabled
+hirist                      0      0       0  never             disabled
+hnhiring                  643    643       1  2026-12-12 10:14  STALE 52h
+indeed                      0      0       0  never             disabled
+instahyre                   0      0       0  never             disabled
+internshala                 0      0       0  never             disabled
+jobicy                     41     41       2  2026-12-12 10:17  STALE 52h
+kaggle                      0      0       0  never             disabled
+lever                     298    298      12  2026-12-10 08:46  STALE 101h
+linkedin                    0      0       0  never             disabled
+mlh                        48     48       2  2026-12-12 08:48  STALE 53h
+naukri                      0      0       0  never             disabled
+recruitee                   6      6       2  2026-12-10 08:56  STALE 101h
+reddit                      0      0       0  never             disabled
+remotive                   13     13       1  2026-12-12 09:00  STALE 53h
+serpapi                     0      0       0  never             disabled
+smartrecruiters          1877   1877      15  2026-12-09 06:14  STALE 128h
+topcoder                    1      1       1  2026-12-11 10:31  STALE 75h
+unstop                      0      0       0  never             disabled
+wellfound                   0      0       0  never             disabled
+workable                  116    116       2  2026-12-10 08:55  STALE 101h
+
+                        12320  12290     131
+
+The "touched" column sums to 12320, above the 12322 unique listings:
+that difference is overlap between sources, not missing rows.
+
+--- Gaps ---
+
+In the catalog but not in the database (1):
+  daad
+
+Registered but contributing nothing (21):
+  acciojob, apna, buddy4study, cutshort, foundit, freshersworld, glassdoor, hackerearth, hackerrank, hiringcafe, hirist, indeed, instahyre, internshala, kaggle, linkedin, naukri, reddit, serpapi, unstop, wellfound
+
+--- Field coverage (stated, not inferred) ---
+
+Deadline stated                 108  0.9%
+Posting date stated           12179  98.8%
+Location stated               11597  94.1%
+Skills extracted               1951  15.8%
+
+--- Links ---
+
+Known dead                       32  0.3%
+Never checked                  7680  62.3%

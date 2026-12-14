@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 
 import { auth } from "@/server/auth";
+import { getPrisma } from "@/server/db";
 
 /**
  * Who is making this request.
@@ -27,6 +28,7 @@ export interface SessionUser {
   name: string;
   emailVerified: boolean;
   image: string | null;
+  role: "USER" | "ADMIN";
 }
 
 /** The signed-in user, or null. Never creates anything. */
@@ -35,12 +37,28 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!session?.user) return null;
 
   const user = session.user;
+
+  /*
+   * The role is read from the database, not from the session payload.
+   *
+   * Sessions outlive edits: revoking an administrator would otherwise
+   * leave them an administrator until their token expired. One indexed
+   * lookup by primary key is a cheap price for "revocation takes effect
+   * on the next request".
+   */
+  const row = await getPrisma().user.findUnique({
+    where: { id: user.id },
+    select: { role: true },
+  });
+
   return {
     id: user.id,
     email: user.email,
     name: user.name ?? "",
     emailVerified: Boolean(user.emailVerified),
     image: user.image ?? null,
+    // Absent row or unknown value falls back to the least privilege.
+    role: row?.role === "ADMIN" ? "ADMIN" : "USER",
   };
 }
 
@@ -70,4 +88,42 @@ export async function requireUser(): Promise<
   const user = await getSessionUser();
   if (!user) return { ok: false, response: unauthenticated() };
   return { ok: true, user };
+}
+
+export const FORBIDDEN = {
+  error: "You do not have access to this",
+  code: "FORBIDDEN",
+} as const;
+
+/**
+ * Guard for an administrator-only route handler.
+ *
+ * Same shape as `requireUser`, so a handler cannot forget the check and
+ * still compile. The two failures are kept apart: a signed-out caller
+ * gets 401 and can fix it by signing in, a signed-in non-admin gets 403
+ * and cannot.
+ *
+ * This existed nowhere before. Every route under /api/admin — including
+ * the ones that trigger syncs and reprocess extractions — answered any
+ * caller on the internet, and /admin rendered the whole ingestion console
+ * to anyone who typed the URL.
+ */
+export async function requireAdmin(): Promise<
+  { ok: true; user: SessionUser } | { ok: false; response: NextResponse }
+> {
+  const user = await getSessionUser();
+  if (!user) return { ok: false, response: unauthenticated() };
+  if (user.role !== "ADMIN") {
+    return {
+      ok: false,
+      response: NextResponse.json(FORBIDDEN, { status: 403 }),
+    };
+  }
+  return { ok: true, user };
+}
+
+/** `true` only for a signed-in administrator. For server components. */
+export async function isAdmin(): Promise<boolean> {
+  const user = await getSessionUser();
+  return user?.role === "ADMIN";
 }

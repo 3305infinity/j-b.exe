@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { STAGE_VALUES } from "@/lib/taxonomy";
 import { getPrisma } from "@/server/db";
+import { enforceRateLimit } from "@/server/net/rate-limit";
 import { requireUser } from "@/server/session";
 import { toDbStage, toUiStage } from "@/server/stages";
 
@@ -15,6 +16,9 @@ export async function PATCH(
   const { id } = await params;
   const guard = await requireUser();
   if (!guard.ok) return guard.response;
+
+  const limited = await enforceRateLimit("user:write", guard.user.id);
+  if (limited) return limited;
 
   const body = await request.json().catch(() => ({}));
   const db = getPrisma();
@@ -88,10 +92,30 @@ export async function DELETE(
   const guard = await requireUser();
   if (!guard.ok) return guard.response;
 
+  const limited = await enforceRateLimit("user:write", guard.user.id);
+  if (limited) return limited;
+
   // deleteMany, not delete: scoped by userId, so another user's id is a
   // no-op rather than a deletion.
-  await getPrisma().application.deleteMany({
+  const result = await getPrisma().application.deleteMany({
     where: { id, userId: guard.user.id },
   });
+
+  /*
+   * Report what happened. Answering `{deleted: true}` to a request that
+   * deleted nothing was safe — the row was never at risk — but it told a
+   * caller their delete worked when it had not, which is the kind of lie
+   * a client builds optimistic UI on. 404 covers both "no such
+   * application" and "not yours", deliberately: the two are the same
+   * answer from outside, and distinguishing them would confirm that
+   * someone else's id exists.
+   */
+  if (result.count === 0) {
+    return NextResponse.json(
+      { error: "No such application", code: "NOT_FOUND" },
+      { status: 404 },
+    );
+  }
+
   return NextResponse.json({ deleted: true });
 }

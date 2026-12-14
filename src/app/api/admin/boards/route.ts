@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { requireAdmin } from "@/server/session";
 import { getConnector } from "@/server/ingestion/registry";
 import { createStore } from "@/server/ingestion/store";
 
@@ -7,6 +8,11 @@ export const dynamic = "force-dynamic";
 
 /** Registers a board under a source, after validating the identifier. */
 export async function POST(request: Request) {
+  // Administrators only. Before this, every handler under /api/admin
+  // answered any caller on the internet.
+  const guard = await requireAdmin();
+  if (!guard.ok) return guard.response;
+
   const body = await request.json().catch(() => ({}));
   const { sourceId, boardIdentifier, companyName } = body as {
     sourceId?: string;

@@ -4,7 +4,6 @@ import * as React from "react";
 import {
   Bookmark,
   LineChart,
-  Route,
   Search,
   Send,
   type LucideIcon,
@@ -76,7 +75,6 @@ const STEPS: Step[] = [
 export function HowItWorksSection() {
   const [active, setActive] = React.useState(0);
   const step = STEPS[active];
-  const StepIcon = step.icon;
 
   return (
     <section
@@ -85,8 +83,6 @@ export function HowItWorksSection() {
     >
       <div className="mx-auto max-w-[1180px] px-5">
         <SectionHeading
-          eyebrow="How it works"
-          icon={Route}
           align="center"
           title={
             <>
@@ -155,13 +151,7 @@ export function HowItWorksSection() {
             className="animate-pop relative rounded-xl border border-line bg-surface p-7 sm:p-9"
           >
             <div className="relative">
-              {/* Same pill as the hero and the section headings. */}
-              <span className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-foreground/[0.04] px-3.5 py-1.5 text-[13px] text-muted">
-                <StepIcon className="size-3.5 text-brand-sky" />
-                {step.label}
-              </span>
-
-              <h3 className="mt-5 max-w-[560px] font-display text-[28px] font-normal leading-[1.1] tracking-[-0.015em] text-foreground sm:text-[34px]">
+              <h3 className="max-w-[560px] font-display text-[28px] font-normal leading-[1.1] tracking-[-0.015em] text-foreground sm:text-[34px]">
                 {step.title}
               </h3>
 

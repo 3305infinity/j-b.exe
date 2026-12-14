@@ -49,3 +49,6 @@ next-env.d.ts
 
 # Local server logs written by the HTTP verification suites.
 tmp/
+
+# Scratch logs from backgrounded dev servers and verification runs.
+*.tmp.log

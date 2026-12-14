@@ -177,6 +177,51 @@ const PLATFORMS: SourceMeta[] = [
       "Not implemented. Prefer discovering the underlying ATS boards instead of re-aggregating an aggregator.",
   },
   {
+    id: "kaggle",
+    label: "Kaggle",
+    kind: "PLACEHOLDER",
+    group: "platform",
+    enabledByDefault: false,
+    defaultSyncIntervalMinutes: 720,
+    minRequestIntervalMs: 3000,
+    accessRequirement:
+      "Kaggle's competitions API requires an account token. Checked 2026-12-12: GET /api/v1/competitions/list answers 401 without one, and /robots.txt is 404. The token is free but it is a credential tied to a person's account, so it has to be supplied deliberately — set KAGGLE_USERNAME and KAGGLE_KEY and this can be built.",
+    complianceNote:
+      "Not implemented. Blocked on a credential, not on permission — their API terms permit non-commercial programmatic access with a token.",
+    docsUrl: "https://www.kaggle.com/docs/api",
+  },
+  {
+    id: "daad",
+    label: "DAAD scholarship database",
+    kind: "PLACEHOLDER",
+    group: "platform",
+    defaultOpportunityType: "SCHOLARSHIP",
+    enabledByDefault: false,
+    defaultSyncIntervalMinutes: 1440,
+    minRequestIntervalMs: 3000,
+    accessRequirement:
+      "Checked 2026-12-12: robots.txt permits the canonical scholarship-database path but disallows that database's own print, PDF and stage variants (00462.*), and the application endpoints that carry the data sit under /app-* and /app/bsa/api/, which are disallowed. Crawl-delay is 2s. The permitted surface is the human-facing page; the machine-readable one is not. Would need DAAD's agreement, or a different route to the same scheme data.",
+    complianceNote:
+      "Not implemented. The landing page is crawlable; the endpoints behind it are not.",
+    docsUrl:
+      "https://www.daad.de/en/study-and-research-in-germany/scholarships/scholarship-database/",
+  },
+  {
+    id: "buddy4study",
+    label: "Buddy4Study",
+    kind: "PLACEHOLDER",
+    group: "platform",
+    defaultOpportunityType: "SCHOLARSHIP",
+    enabledByDefault: false,
+    defaultSyncIntervalMinutes: 720,
+    minRequestIntervalMs: 3000,
+    accessRequirement:
+      "Checked 2026-12-12: robots.txt is permissive (it disallows only /media-url/ and /UID/) and publishes a sitemap, so the crawl posture would allow this. The terms page at /terms-and-conditions renders entirely client-side and returns 57 characters of text to an honest client, so the terms governing automated collection cannot be read. Same posture as Unstop: not integrated until the terms can be read and checked.",
+    complianceNote:
+      "Not implemented. Permissive robots.txt is not consent when the terms are unreadable.",
+    docsUrl: "https://www.buddy4study.com/",
+  },
+  {
     id: "hackerearth",
     label: "HackerEarth",
     kind: "PLACEHOLDER",
@@ -286,6 +331,22 @@ const PLATFORMS: SourceMeta[] = [
     complianceNote:
       "Unauthenticated JSON endpoint used by Devpost's own listing page. robots.txt disallows nothing for general agents; it blocks only a few named SEO/AI crawlers, none of which this is.",
     docsUrl: "https://devpost.com/hackathons",
+  },
+  {
+    id: "mlh",
+    label: "Major League Hacking",
+    kind: "PUBLIC_API",
+    defaultOpportunityType: "HACKATHON",
+    group: "platform",
+    enabledByDefault: true,
+    // A season page changes a few times a week at most, and MLH is a small
+    // non-profit. Twice a day is more than enough to stay current.
+    defaultSyncIntervalMinutes: 720,
+    minRequestIntervalMs: 2000,
+    accessRequirement: null,
+    complianceNote:
+      "Season pages publish complete schema.org/Event microdata — structured data intended to be read by machines. robots.txt allows / and disallows only account, admin, invite and promo-code paths; the season pages are not among them, and the file declares Content-Signal: search=yes, ai-input=yes. One request per season per sync.",
+    docsUrl: "https://mlh.io/seasons",
   },
   {
     id: "devfolio",

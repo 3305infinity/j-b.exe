@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import useSWR from "swr";
-import { Search } from "lucide-react";
 
 import { CrowdCanvas } from "@/components/ui/crowd-canvas";
 import { fetcher } from "@/lib/api";
@@ -69,16 +68,10 @@ export function CrowdSection() {
     <section className="relative overflow-hidden">
       <div className="relative mx-auto max-w-[1180px] px-5 pb-0 pt-14 sm:pt-16">
         <div className="max-w-[760px]">
-          {/* Same pill as the hero. */}
-          <span className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-foreground/[0.04] px-3.5 py-1.5 text-[13px] text-muted">
-            <Search className="size-3.5 text-brand-sky" />
-            The actual problem
-          </span>
-
-          <h2 className="mt-3 font-display text-[clamp(32px,4.6vw,58px)] leading-[1.04] tracking-[-0.02em] text-foreground">
+          <h2 className="font-display text-[clamp(32px,4.6vw,58px)] leading-[1.04] tracking-[-0.02em] text-foreground">
             The opportunity you wanted was posted.
             <br />
-            <em className="italic">You just never saw it.</em>
+            You just never saw it.
           </h2>
 
           <p className="mt-5 max-w-[620px] text-[15.5px] leading-relaxed text-muted">

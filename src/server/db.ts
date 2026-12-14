@@ -1,7 +1,11 @@
 import "server-only";
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
+
+import { withDbRetry } from "./db-retry";
 
 /**
  * Prisma client singleton.
@@ -78,7 +82,7 @@ export function getPrisma(): PrismaClient {
     ),
     keepAlive: true,
   });
-  const client = new PrismaClient({
+  const base = new PrismaClient({
     adapter,
     log:
       process.env.NODE_ENV === "development"
@@ -86,11 +90,78 @@ export function getPrisma(): PrismaClient {
         : ["error"],
   });
 
+  const client = withRetries(base);
+
   if (process.env.NODE_ENV !== "production") {
     globalForPrisma.prisma = client;
   }
 
   return client;
+}
+
+/**
+ * Marks the dynamic extent of a transaction so the retry below can stand
+ * aside inside one. A plain boolean would be wrong: several requests share
+ * this module and run concurrently on the same event loop.
+ */
+const inTransaction = new AsyncLocalStorage<true>();
+
+/**
+ * Retry the connection failures that never ran.
+ *
+ * Applied to the client rather than at the call sites because there are 39
+ * of them, and the ones that failed in practice — Explore's shelves, the
+ * counts on the landing page — are exactly the ones nobody would have
+ * remembered to wrap. See `db-retry.ts` for why only a connection that was
+ * never established is replayed.
+ *
+ * The extension is invisible to callers: it adds no methods and changes no
+ * results, so the extended client keeps the `PrismaClient` type. Exported
+ * so `verify:db-retry` can put it over a fake server instead of Supabase.
+ */
+export function withRetries(base: PrismaClient): PrismaClient {
+  const extended = base.$extends({
+    query: {
+      async $allOperations({ model, operation, args, query }) {
+        /*
+         * Inside a transaction the retry belongs to the transaction as a
+         * whole, not to one statement within it: replaying a single
+         * operation of a batch that has already failed would at best run
+         * it again with no transaction around it, and at worst repeat a
+         * write whose COMMIT status is unknown. The only `$transaction`
+         * in this codebase is the array form in `admin/opportunities.ts`,
+         * and it fails exactly as it did before this change.
+         */
+        if (inTransaction.getStore()) return query(args);
+
+        return withDbRetry(() => query(args), {
+          name: model ? `${model}.${operation}` : operation,
+        });
+      },
+    },
+  }) as unknown as PrismaClient;
+
+  /**
+   * `$transaction` has to be wrapped from the outside.
+   *
+   * The `query` hook above never fires for it — Prisma treats a
+   * transaction as a container rather than an operation — so the hook sees
+   * only the statements inside, with nothing to tell it they are in one.
+   * Caught by `verify:db-retry`, which watched a two-statement batch make
+   * four connection attempts where it should have made one.
+   */
+  return new Proxy(extended, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver);
+      if (property !== "$transaction" || typeof value !== "function") {
+        return value;
+      }
+      return (...args: unknown[]) =>
+        inTransaction.run(true, () =>
+          (value as (...a: unknown[]) => unknown).apply(target, args),
+        );
+    },
+  });
 }
 
 export function isDatabaseConfigured(): boolean {

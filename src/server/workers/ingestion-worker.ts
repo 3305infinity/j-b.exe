@@ -3,6 +3,7 @@ import "server-only";
 import { Worker, type Job } from "bullmq";
 
 import { createHttpClient } from "@/server/ingestion/http";
+import { createSafeHttpClient } from "@/server/net/safe-http-client";
 import { runExpiry, runSync } from "@/server/ingestion/pipeline";
 import { getConnector } from "@/server/ingestion/registry";
 import { createStore } from "@/server/ingestion/store";
@@ -218,12 +219,25 @@ export function startDiscoveryWorker(): Worker | null {
   );
 }
 
-/** Resolve one careers URL to a board, outside the queue. */
+/**
+ * Resolve one careers URL to a board, outside the queue.
+ *
+ * Two clients, on purpose. The careers page is a URL somebody typed, so it
+ * is fetched through the SSRF-guarded client — without that, submitting
+ * `http://169.254.169.254/latest/meta-data/iam/security-credentials/`
+ * made the server read its own cloud credentials and hand back whatever
+ * the detector found in them.
+ *
+ * The board probe that follows goes to a hardcoded ATS host, and keeps the
+ * ordinary client for its retries and rate limiting.
+ */
 export async function discoverOne(careersUrl: string) {
-  const http = createHttpClient({ minIntervalMs: 500 });
-  return detectAts(careersUrl, http, async (sourceId, boardId) => {
+  const probeClient = createHttpClient({ minIntervalMs: 500 });
+  const pageClient = createSafeHttpClient();
+
+  return detectAts(careersUrl, pageClient, async (sourceId, boardId) => {
     const connector = getConnector(sourceId);
     if (!connector?.probeBoard) return { ok: false };
-    return connector.probeBoard(boardId, http);
+    return connector.probeBoard(boardId, probeClient);
   });
 }

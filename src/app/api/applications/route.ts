@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { STAGE_VALUES } from "@/lib/taxonomy";
 import { createCatalog } from "@/server/catalog";
 import { getPrisma } from "@/server/db";
+import { enforceRateLimit } from "@/server/net/rate-limit";
 import { requireUser } from "@/server/session";
 import { toDbStage, toUiStage } from "@/server/stages";
 
@@ -61,6 +62,9 @@ export async function GET() {
 export async function POST(request: Request) {
   const guard = await requireUser();
   if (!guard.ok) return guard.response;
+
+  const limited = await enforceRateLimit("user:write", guard.user.id);
+  if (limited) return limited;
   const userId = guard.user.id;
 
   const body = await request.json().catch(() => ({}));
@@ -128,6 +132,9 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const guard = await requireUser();
   if (!guard.ok) return guard.response;
+
+  const limited = await enforceRateLimit("user:write", guard.user.id);
+  if (limited) return limited;
 
   if (new URL(request.url).searchParams.get("all") !== "true") {
     return NextResponse.json(

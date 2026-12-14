@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import useSWR from "swr";
-import { ArrowRight, Clock, Play, Sparkles } from "lucide-react";
+import { ArrowRight, Clock, Play } from "lucide-react";
 
 import { useSearch } from "@/components/providers/search-provider";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { OrgMark } from "@/components/ui/opportunity-card";
 import { SearchBar } from "@/components/ui/search-bar";
 import { describeDeadline, fetcher, type JobsResponse } from "@/lib/api";
 import { toTypeKey } from "@/lib/enums";
-import { TYPE_META, TYPES } from "@/lib/taxonomy";
+import { TYPE_META } from "@/lib/taxonomy";
 import { FEATURED_TYPES } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
@@ -197,26 +197,18 @@ export function HeroSection() {
 
       <div className="relative z-[2] mx-auto max-w-[1180px] px-5">
         <div className="mx-auto max-w-[840px] text-center">
-          <span className="animate-rise-1 inline-flex items-center gap-2 rounded-full border border-line-strong bg-foreground/[0.04] px-3.5 py-1.5 text-[13px] text-muted backdrop-blur">
-            <Sparkles className="size-3.5 text-brand-sky" />
-            {TYPES.length} kinds of opportunity, one feed
-          </span>
-
           {/*
-            Same words, same drawn underline, same drifting cards — the
-            typeface is what changed. A bold geometric sans at 76px is the
-            house style of every generated landing page; a display serif
-            with a real italic is the single thing that makes a headline
-            look set rather than defaulted. Weight stays 400: Instrument
-            Serif has no bold, and a synthesised one would undo it.
+            Set upright. A bold geometric sans at 76px is the house style
+            of every generated landing page, so the display serif stays —
+            but the italic on the last clause does not. Weight stays 400:
+            Instrument Serif has no bold, and a synthesised one would undo
+            it.
           */}
-          <h1 className="animate-rise-2 mt-7 font-display text-[clamp(44px,6.8vw,88px)] font-normal leading-[1.03] tracking-[-0.025em] text-foreground">
+          <h1 className="animate-rise-1 font-display text-[clamp(44px,6.8vw,88px)] font-normal leading-[1.03] tracking-[-0.025em] text-foreground">
             Your next opportunity
             <br className="hidden sm:block" /> is out there.{" "}
             <span className="relative inline-block">
-              <span className="italic">
-                Let&apos;s find it.
-              </span>
+              Let&apos;s find it.
               <svg
                 viewBox="0 0 520 22"
                 preserveAspectRatio="none"
@@ -239,7 +231,7 @@ export function HeroSection() {
             </span>
           </h1>
 
-          <p className="animate-rise-3 mx-auto mt-8 max-w-[640px] text-[17px] leading-[1.6] text-muted sm:text-[19px]">
+          <p className="animate-rise-2 mx-auto mt-8 max-w-[640px] text-[17px] leading-[1.6] text-muted sm:text-[19px]">
             Jobs, internships, hackathons and competitions — discover
             opportunities, apply, and keep your entire career journey organized
             in one place.
@@ -247,7 +239,7 @@ export function HeroSection() {
         </div>
 
         {/* Search */}
-        <div className="animate-rise-4 mx-auto mt-10 max-w-[700px]">
+        <div className="animate-rise-3 mx-auto mt-10 max-w-[700px]">
           <SearchBar />
 
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -281,7 +273,7 @@ export function HeroSection() {
         </div>
 
         {/* Calls to action */}
-        <div className="animate-rise-4 mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row sm:gap-4">
+        <div className="animate-rise-3 mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row sm:gap-4">
           <Button
             size="lg"
             className="group w-full sm:w-auto"

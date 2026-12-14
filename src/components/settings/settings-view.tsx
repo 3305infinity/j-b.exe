@@ -3,7 +3,6 @@
 import * as React from "react";
 import {
   AlertTriangle,
-  Bell,
   Database,
   LogOut,
   Monitor,
@@ -17,52 +16,19 @@ import {
 
 import { useToast } from "@/components/providers/toast-provider";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/checkbox";
 import { Card, CardTitle, PageHeader } from "@/components/ui/surface";
 import { useApplications } from "@/hooks/use-applications";
 import { useAuth, useSignOut } from "@/hooks/use-auth";
+import { NotificationSettingsCard } from "@/components/settings/notification-settings";
 import { useNotifications } from "@/hooks/use-notifications";
 import { useNotificationSettings, useProfile } from "@/hooks/use-profile";
 import { useSaved } from "@/hooks/use-saved";
 import { useTheme } from "@/hooks/use-theme";
-import type { NotificationSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const NOTIFICATION_ROWS: {
-  key: keyof NotificationSettings;
-  label: string;
-  hint: string;
-}[] = [
-  {
-    key: "deadlineReminders",
-    label: "Deadline reminders",
-    hint: "A nudge three days before anything on your shortlist closes.",
-  },
-  {
-    key: "newMatches",
-    label: "New matches",
-    hint: "When fresh listings fit your skills, batch and preferences.",
-  },
-  {
-    key: "applicationUpdates",
-    label: "Application updates",
-    hint: "Stage changes and follow-up reminders from your board.",
-  },
-  {
-    key: "weeklyWrapped",
-    label: "Weekly Wrapped",
-    hint: "Your Sunday recap of applications, saves and interviews.",
-  },
-  {
-    key: "productNews",
-    label: "Product news",
-    hint: "Occasional updates about new features. Genuinely occasional.",
-  },
-];
 
 export function SettingsView() {
   const { theme, setTheme } = useTheme();
-  const { settings, toggle, resetSettings } = useNotificationSettings();
+  const { resetSettings } = useNotificationSettings();
   const { clearSaved, count: savedCount } = useSaved();
   const { applications, clearBoard } = useApplications();
   const { clearProfile, hasProfile } = useProfile();
@@ -139,38 +105,7 @@ export function SettingsView() {
           </p>
         </Card>
 
-        {/* Notifications */}
-        <Card>
-          <CardTitle icon={Bell}>Notifications</CardTitle>
-          <p className="mt-2 text-[13px] text-muted">
-            Preferences save immediately. Nothing is actually delivered in this
-            build — there is no mail or push service connected.
-          </p>
-
-          <div className="mt-4 space-y-1">
-            {NOTIFICATION_ROWS.map((row) => (
-              <div
-                key={row.key}
-                className="flex items-start justify-between gap-4 rounded-xl p-2.5 transition-colors hover:bg-foreground/[0.03]"
-              >
-                <div className="min-w-0">
-                  <p className="text-[13.5px] font-medium text-foreground">
-                    {row.label}
-                  </p>
-                  <p className="mt-0.5 text-[12px] leading-snug text-muted-2">
-                    {row.hint}
-                  </p>
-                </div>
-                <Switch
-                  checked={settings[row.key]}
-                  onCheckedChange={() => toggle(row.key)}
-                  aria-label={row.label}
-                  className="mt-0.5"
-                />
-              </div>
-            ))}
-          </div>
-        </Card>
+        <NotificationSettingsCard />
 
         {/* Account */}
         <Card className="lg:col-span-2">
@@ -197,12 +132,10 @@ export function SettingsView() {
         <Card className="lg:col-span-2">
           <CardTitle icon={Database}>Your data</CardTitle>
           <p className="mt-2 text-[13px] leading-relaxed text-muted">
-            Your shortlist, application board and profile belong to your
-            account and follow you to any browser you sign in from. Nobody
-            else can read them — every request is checked against your
-            session on the server. Notification preferences are the one
-            exception: they stay in this browser, because nothing delivers
-            notifications yet.
+            Your shortlist, application board, profile and notification
+            preferences belong to your account and follow you to any browser
+            you sign in from. Nobody else can read them — every request is
+            checked against your session on the server.
           </p>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-3">

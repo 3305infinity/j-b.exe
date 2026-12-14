@@ -1,3 +1,4 @@
+import { BlockedAddressError, assertFetchableUrl } from "@/server/net/ip-rules";
 import type { HttpClient } from "@/server/ingestion/types";
 
 /**
@@ -141,12 +142,41 @@ export async function detectAts(
   let detection = detectFromUrl(careersUrl);
 
   if (!detection) {
+    /*
+     * Second gate, in case a caller passes an unguarded client.
+     *
+     * The real protection is that `http` here is an SSRF-safe client — the
+     * address check has to happen at connect time to survive DNS
+     * rebinding, which no check in this function could do. But refusing an
+     * obviously bad URL before any client touches it costs nothing, and
+     * this function is called with URLs pulled out of Reddit posts and
+     * search results, where a `file://` or a loopback address is not a
+     * hypothetical.
+     */
+    assertFetchableUrl(careersUrl);
+
     try {
       const html = await http.getText(careersUrl, {
         headers: { Accept: "text/html,application/xhtml+xml" },
       });
       detection = detectFromHtml(html);
-    } catch {
+    } catch (error) {
+      /*
+       * A refused address is reported, not swallowed.
+       *
+       * Everything else here — a timeout, a 500, a page that is all
+       * JavaScript — means "not discoverable this way", and `null` is the
+       * right answer. A blocked address does not: it means somebody aimed
+       * this at the inside of the network, and answering "no ATS
+       * detected" both hides that and tells them nothing about why their
+       * URL was refused.
+       *
+       * Callers that sweep many URLs (Reddit, search results) catch this
+       * per URL and carry on; the interactive endpoint turns it into a
+       * 400 that says which address was refused.
+       */
+      if (error instanceof BlockedAddressError) throw error;
+
       // A careers page we cannot fetch is simply not discoverable this way.
       return null;
     }

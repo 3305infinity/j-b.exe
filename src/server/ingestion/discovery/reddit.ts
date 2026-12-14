@@ -1,5 +1,6 @@
 import { SOURCE_META } from "@/lib/sources/catalog";
 import { detectAts } from "@/server/ingestion/discovery/ats-detect";
+import { createSafeHttpClient } from "@/server/net/safe-http-client";
 import type {
   ConnectorResult,
   HttpClient,
@@ -108,6 +109,15 @@ export async function discoverFromReddit(options: {
   limit?: number;
   signal?: AbortSignal;
 }): Promise<{ leads: RedditLead[]; warnings: string[] }> {
+  /*
+   * `http` talks to Reddit's API. `pageHttp` fetches links lifted out of
+   * post bodies — which is to say, URLs chosen by whoever wrote the post.
+   * Fetching those with an unguarded client meant anyone with a Reddit
+   * account could aim this server at its own metadata service by writing a
+   * comment. That one goes through the SSRF guard.
+   */
+  const pageHttp = createSafeHttpClient();
+
   const {
     http,
     token,
@@ -139,7 +149,14 @@ export async function discoverFromReddit(options: {
         ].filter((u): u is string => Boolean(u));
 
         for (const candidate of candidates) {
-          const detection = await detectAts(candidate, http);
+          // A link in a post pointing somewhere internal is skipped, not
+          // fatal: anyone can write one, and the sweep must survive it.
+          let detection;
+          try {
+            detection = await detectAts(candidate, pageHttp);
+          } catch {
+            continue;
+          }
           if (!detection) continue;
 
           const key = `${detection.sourceId}:${detection.boardIdentifier}`;

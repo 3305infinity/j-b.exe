@@ -1,5 +1,6 @@
 import { SOURCE_META } from "@/lib/sources/catalog";
 import { detectAts } from "@/server/ingestion/discovery/ats-detect";
+import { createSafeHttpClient } from "@/server/net/safe-http-client";
 import type {
   ConnectorResult,
   HttpClient,
@@ -96,6 +97,15 @@ export async function discoverCompanies(options: {
   signal?: AbortSignal;
 }): Promise<{ leads: DiscoveredLead[]; warnings: string[] }> {
   const { http, queries = DISCOVERY_QUERIES, perQuery = 20, signal } = options;
+
+  /*
+   * `http` talks to SerpAPI, whose host we chose. `pageHttp` fetches the
+   * result links, which we did not — anyone who can rank a page in a
+   * search result can decide what URL this server requests. That one goes
+   * through the SSRF guard.
+   */
+  const pageHttp = createSafeHttpClient();
+
   const warnings: string[] = [];
   const leads = new Map<string, DiscoveredLead>();
 
@@ -135,7 +145,14 @@ export async function discoverCompanies(options: {
     for (const result of data.organic_results ?? []) {
       if (!result.link) continue;
 
-      const detection = await detectAts(result.link, http);
+      // A result link pointing somewhere internal is skipped, not fatal:
+      // one poisoned search result must not end the sweep.
+      let detection;
+      try {
+        detection = await detectAts(result.link, pageHttp);
+      } catch {
+        continue;
+      }
       if (!detection) continue;
 
       // Key on the board, not the URL — many job URLs map to one board.

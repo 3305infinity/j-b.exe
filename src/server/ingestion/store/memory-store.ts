@@ -270,6 +270,29 @@ export class MemoryIngestionStore implements IngestionStore {
     this.rawPayloads.set(key, job);
   }
 
+  async countLiveRefs(sourceId: string): Promise<number> {
+    let live = 0;
+    for (const ref of this.sourceRefs.values()) {
+      if (ref.sourceId === sourceId && !ref.disappearedAt) live++;
+    }
+    return live;
+  }
+
+  async countMissingRefs(
+    sourceId: string,
+    seenExternalIds: string[],
+  ): Promise<number> {
+    const seen = new Set(seenExternalIds);
+    let missing = 0;
+    for (const ref of this.sourceRefs.values()) {
+      if (ref.sourceId !== sourceId) continue;
+      if (ref.disappearedAt) continue;
+      if (seen.has(ref.externalId)) continue;
+      missing++;
+    }
+    return missing;
+  }
+
   async closeMissing(input: {
     sourceId: string;
     seenExternalIds: string[];

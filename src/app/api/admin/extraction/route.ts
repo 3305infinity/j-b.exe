@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { requireAdmin } from "@/server/session";
 import { getBudgetTracker } from "@/server/intelligence/llm/budget";
 import { describeLlmConfig, getLlmConfig } from "@/server/intelligence/llm/config";
 import { EXTRACTION_VERSION } from "@/server/intelligence/extract";
@@ -15,6 +16,11 @@ export const dynamic = "force-dynamic";
  * present, and what the day's spend looks like.
  */
 export async function GET() {
+  // Administrators only. Before this, every handler under /api/admin
+  // answered any caller on the internet.
+  const guard = await requireAdmin();
+  if (!guard.ok) return guard.response;
+
   const store = await createIntelligenceStore();
   const config = getLlmConfig();
 

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getPrisma } from "@/server/db";
+import { BlockedAddressError, safeFetch } from "@/server/net/safe-fetch";
 import {
   classifyFailure,
   classifyResponse,
@@ -56,39 +57,55 @@ async function politeDelay(url: string): Promise<void> {
 async function probe(url: string): Promise<LinkVerdict> {
   await politeDelay(url);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
+  /*
+   * Through `safeFetch`, not `fetch`.
+   *
+   * These URLs come off listings — supplied by a job board, or typed into
+   * the admin form. Either way the application did not choose them, and
+   * this code runs inside the deployment's network. `fetch` with
+   * `redirect: "follow"` would have followed a board's open redirect to
+   * `http://169.254.169.254/` and reported the result as a link status.
+   *
+   * `maxBytes` is small because nothing here reads the page: only the
+   * status and the final URL matter. The body is capped rather than
+   * cancelled, which also removes the previous hazard of a server that
+   * sends headers promptly and then trickles a body forever — the old
+   * timeout stopped applying the moment headers arrived.
+   */
   try {
-    let response = await fetch(url, {
+    let response = await safeFetch(url, {
       method: "HEAD",
-      redirect: "follow",
-      signal: controller.signal,
+      timeoutMs: TIMEOUT_MS,
+      maxBytes: 16 * 1024,
       headers: { "user-agent": USER_AGENT },
     });
 
     // 405/501 mean "HEAD not supported here", not "link broken".
     if (response.status === 405 || response.status === 501) {
-      response = await fetch(url, {
+      response = await safeFetch(url, {
         method: "GET",
-        redirect: "follow",
-        signal: controller.signal,
+        timeoutMs: TIMEOUT_MS,
+        maxBytes: 16 * 1024,
         headers: { "user-agent": USER_AGENT, accept: "text/html" },
       });
     }
 
-    // Release the connection without reading the page.
-    try {
-      await response.body?.cancel();
-    } catch {
-      /* already consumed or closed */
-    }
-
     return classifyResponse(url, response.url || url, response.status);
   } catch (error) {
+    /*
+     * A refused address is a verdict, not an outage. Reporting it as
+     * UNREACHABLE would put the listing in the retry queue forever; it is
+     * the link that is wrong, and someone should look at it.
+     */
+    if (error instanceof BlockedAddressError) {
+      return {
+        status: "BLOCKED",
+        httpStatus: null,
+        finalUrl: null,
+        note: error.message,
+      };
+    }
     return classifyFailure(error);
-  } finally {
-    clearTimeout(timer);
   }
 }
 

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { requireAdmin } from "@/server/session";
 import { SOURCE_CATALOG } from "@/lib/sources/catalog";
 import { EXTRACTION_VERSION } from "@/server/intelligence/extract";
 import { getPrisma } from "@/server/db";
@@ -45,6 +46,11 @@ const PENDING_EXTRACTION_SQL = `
 `;
 
 export async function GET() {
+  // Administrators only. Before this, every handler under /api/admin
+  // answered any caller on the internet.
+  const guard = await requireAdmin();
+  if (!guard.ok) return guard.response;
+
   const db = getPrisma();
 
   const [sources, boards, pendingRows, lastRuns] = await Promise.all([

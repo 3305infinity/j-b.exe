@@ -21,6 +21,18 @@ import type { ExploreFilters } from "@/server/catalog/query";
 
 export const VISIBLE = ["NEW", "ACTIVE", "REOPENED"] as const;
 
+/**
+ * What the public can see: an open listing that has been published.
+ *
+ * Spread into facet and count queries that do not go through `buildWhere`,
+ * so a draft never contributes to a number on a public page. A facet that
+ * counted drafts would promise results the filter then could not deliver.
+ */
+export const VISIBLE_PUBLIC = {
+  lifecycle: { in: VISIBLE as never },
+  publication: "PUBLISHED" as never,
+} as const;
+
 function daysFromNow(days: number): Date {
   const date = new Date();
   date.setDate(date.getDate() + days);
@@ -47,6 +59,19 @@ export function buildWhere(
 ): Prisma.OpportunityWhereInput {
   const and: Prisma.OpportunityWhereInput[] = [
     { lifecycle: { in: (filters.lifecycles ?? VISIBLE) as never[] } },
+    /*
+     * Published only, and not negotiable by a filter.
+     *
+     * `publication` is deliberately not an `ExploreFilters` field: there is
+     * no parameter a caller can send to see drafts, so a crafted query
+     * string cannot reach half-written admin listings. The admin console
+     * reads drafts through its own queries under `requireAdmin`, not
+     * through this clause.
+     *
+     * Ingested rows were backfilled to PUBLISHED by the migration, so this
+     * narrows nothing that was visible yesterday.
+     */
+    { publication: "PUBLISHED" as never },
   ];
 
   if (searchIds !== null) {
@@ -108,7 +133,24 @@ export function buildWhere(
       and.push({
         OR: [
           { country: "India" },
-          { location: { contains: "india", mode: "insensitive" } },
+          /*
+           * Substring matching on "india" also matches Indiana and
+           * Indianapolis, so a remote role in the American Midwest would
+           * be offered to someone filtering for roles open to India. No
+           * row trips it today — the Indianapolis listings in the
+           * catalogue are all on-site — but the filter would be wrong the
+           * first time one of them went remote, and silently so.
+           *
+           * Excluding the collision is enough: "Indiana" is the only
+           * place name in common use that contains "India", and
+           * "Indianapolis" contains "Indiana".
+           */
+          {
+            AND: [
+              { location: { contains: "india", mode: "insensitive" } },
+              { NOT: { location: { contains: "indiana", mode: "insensitive" } } },
+            ],
+          },
         ],
       });
     } else if (filters.scope === "global") {

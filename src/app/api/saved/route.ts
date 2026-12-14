@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createCatalog } from "@/server/catalog";
 import { toCard } from "@/server/catalog/card";
 import { getPrisma } from "@/server/db";
+import { enforceRateLimit } from "@/server/net/rate-limit";
 import { requireUser } from "@/server/session";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +49,9 @@ export async function POST(request: Request) {
   const guard = await requireUser();
   if (!guard.ok) return guard.response;
 
+  const limited = await enforceRateLimit("user:write", guard.user.id);
+  if (limited) return limited;
+
   const body = await request.json().catch(() => ({}));
   const opportunityId = String(body.opportunityId ?? "");
 
@@ -87,6 +91,9 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const guard = await requireUser();
   if (!guard.ok) return guard.response;
+
+  const limited = await enforceRateLimit("user:write", guard.user.id);
+  if (limited) return limited;
 
   const params = new URL(request.url).searchParams;
 

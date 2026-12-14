@@ -30,7 +30,9 @@ import {
   startExtractionSweepWorker,
   startIntelligenceWorker,
 } from "../src/server/workers/intelligence-worker";
+import { getPrisma, isDatabaseConfigured } from "../src/server/db";
 import { startLinkCheckWorker } from "../src/server/workers/link-worker";
+import { startNotificationWorkers } from "../src/server/workers/notification-worker";
 import { createStore } from "../src/server/ingestion/store";
 import {
   closeQueues,
@@ -148,6 +150,10 @@ async function main() {
     startExtractionSweepWorker(),
     // Application links go stale silently; nothing else notices.
     startLinkCheckWorker(),
+    // Saved searches, matches, deadlines, follow-ups, and the delivery
+    // sweep that actually sends them. Without these the Alert and
+    // Notification rows are written and nothing ever leaves the machine.
+    ...startNotificationWorkers(),
   ].filter((w) => w !== null);
 
   console.log(`\n${workers.length} worker(s) running. Ctrl+C to stop.`);
@@ -184,8 +190,33 @@ async function main() {
       setTimeout(() => resolve("timeout"), SHUTDOWN_TIMEOUT_MS).unref(),
     );
 
+    /**
+     * Postgres is released last, after the jobs that were using it.
+     *
+     * Exiting without this left the pool's sockets to be torn down by
+     * process exit. Supabase's pooler counts a client until its connection
+     * actually ends, so an abrupt stop can hold slots out of a budget of
+     * fifteen for as long as it takes a keepalive to notice — which is how
+     * this repository's own test runs locked everyone out of the database
+     * more than once. Closing the pool explicitly sends the FIN.
+     *
+     * Failure here must not block the exit: a worker that cannot reach the
+     * database is exactly when shutdown matters most.
+     */
     const closed = Promise.all(workers.map((w) => w!.close()))
       .then(() => closeQueues())
+      .then(() =>
+        isDatabaseConfigured()
+          ? getPrisma()
+              .$disconnect()
+              .catch((error: unknown) => {
+                console.warn(
+                  "Could not close the database pool cleanly:",
+                  error instanceof Error ? error.message : String(error),
+                );
+              })
+          : undefined,
+      )
       .then(() => "closed" as const);
 
     const outcome = await Promise.race([closed, forced]);

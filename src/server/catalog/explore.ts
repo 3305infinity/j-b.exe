@@ -8,7 +8,7 @@ import type { CatalogPage } from "@/server/catalog/types";
 import { LOCATION_SCOPES } from "@/lib/explore-filters";
 import type { ExploreFilters } from "@/server/catalog/query";
 import { searchIds } from "@/server/catalog/search";
-import { VISIBLE, buildWhere } from "@/server/catalog/where";
+import { VISIBLE_PUBLIC, buildWhere } from "@/server/catalog/where";
 
 export { buildWhere } from "@/server/catalog/where";
 
@@ -229,12 +229,12 @@ export async function exploreFacets(client?: PrismaClient) {
   ] = await Promise.all([
       db.opportunity.groupBy({
         by: ["type"],
-        where: { lifecycle: { in: VISIBLE as never } },
+        where: { ...VISIBLE_PUBLIC },
         _count: true,
       }),
       db.opportunity.groupBy({
         by: ["mode"],
-        where: { lifecycle: { in: VISIBLE as never } },
+        where: { ...VISIBLE_PUBLIC },
         _count: true,
       }),
       db.company.findMany({
@@ -243,7 +243,7 @@ export async function exploreFacets(client?: PrismaClient) {
         take: 300,
       }),
       db.opportunity.findMany({
-        where: { lifecycle: { in: VISIBLE as never }, location: { not: null } },
+        where: { ...VISIBLE_PUBLIC, location: { not: null } },
         select: { location: true },
         distinct: ["location"],
         orderBy: { location: "asc" },
@@ -252,14 +252,14 @@ export async function exploreFacets(client?: PrismaClient) {
       db.opportunitySource.groupBy({ by: ["sourceId"], _count: true }),
       db.opportunity.groupBy({
         by: ["experienceLevel"],
-        where: { lifecycle: { in: VISIBLE as never } },
+        where: { ...VISIBLE_PUBLIC },
         _count: true,
       }),
       // Real counts per country, so the India filter can show how many
       // listings it will actually return before it is applied.
       db.opportunity.groupBy({
         by: ["country"],
-        where: { lifecycle: { in: VISIBLE as never }, country: { not: null } },
+        where: { ...VISIBLE_PUBLIC, country: { not: null } },
         _count: true,
       }),
       /**

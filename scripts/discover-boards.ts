@@ -163,6 +163,8 @@ function parseArgs() {
   const fileIndex = argv.indexOf("--file");
   return {
     dryRun: argv.includes("--dry-run"),
+    /** Pull candidates from Wikidata instead of the hand-typed list. */
+    wikidata: argv.includes("--wikidata"),
     file: fileIndex === -1 ? null : argv[fileIndex + 1],
     only: (() => {
       const i = argv.indexOf("--source");
@@ -190,6 +192,28 @@ async function main() {
   }
 
   let candidates = CANDIDATES.map((slug) => ({ slug, sources }));
+
+  if (args.wikidata) {
+    /*
+     * Automated candidates, so coverage stops being a function of what
+     * somebody remembered to type. Wikidata is queried for Indian
+     * companies in industries that plausibly use a hosted ATS, and the
+     * slug is derived from each one's own domain — see
+     * `server/ingestion/discovery/wikidata`.
+     *
+     * Merged with the curated list rather than replacing it: the two
+     * overlap, and the curated entries are the higher-yield half.
+     */
+    const { wikidataCandidates } = await import(
+      "@/server/ingestion/discovery/wikidata"
+    );
+
+    const found = await wikidataCandidates();
+    console.log(`\nWikidata returned ${found.length} usable candidate slug(s).`);
+
+    const merged = new Set([...CANDIDATES, ...found.map((c) => c.slug)]);
+    candidates = [...merged].map((slug) => ({ slug, sources }));
+  }
 
   if (args.file) {
     const { readFileSync } = await import("node:fs");

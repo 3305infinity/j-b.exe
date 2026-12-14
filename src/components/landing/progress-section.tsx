@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Bookmark, LineChart, Search, Send, Target } from "lucide-react";
+import { ArrowRight, Bookmark, LineChart, Search, Send } from "lucide-react";
 
 import { SectionHeading } from "@/components/landing/section-heading";
 import { useSearch } from "@/components/providers/search-provider";
@@ -53,15 +53,8 @@ export function ProgressSection() {
 
           <div className="relative">
             <SectionHeading
-              eyebrow="The whole loop"
-              icon={Target}
               align="center"
-              title={
-                <>
-                  Rejection is loud.{" "}
-                  <em className="italic">Progress is quiet.</em>
-                </>
-              }
+              title="Rejection is loud. Progress is quiet."
               description="J*B Finder keeps a running record of the quiet part — so a slow week reads as a slow week, not as failure."
             />
 

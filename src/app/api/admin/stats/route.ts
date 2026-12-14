@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { requireAdmin } from "@/server/session";
 import { SOURCE_CATALOG } from "@/lib/sources/catalog";
 import { createStore } from "@/server/ingestion/store";
 import { isDatabaseConfigured } from "@/server/db";
@@ -9,6 +10,11 @@ export const dynamic = "force-dynamic";
 
 /** Everything the admin dashboard needs in one call. */
 export async function GET() {
+  // Administrators only. Before this, every handler under /api/admin
+  // answered any caller on the internet.
+  const guard = await requireAdmin();
+  if (!guard.ok) return guard.response;
+
   const store = await createStore();
 
   const [sources, counts, runs, discovered] = await Promise.all([

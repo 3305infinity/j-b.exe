@@ -307,6 +307,30 @@ export class PrismaIngestionStore implements IngestionStore {
       return { opportunityId: created.id, outcome: "created" };
     }
 
+    /*
+     * An administrator's listing is never rewritten by a source.
+     *
+     * Deduplication can match an ingested posting to a row a person
+     * created and curated here. Without this, the next sync would replace
+     * their title, description and deadline with the board's version, and
+     * flip the lifecycle they chose — their edits would silently disappear
+     * on a schedule, which is the worst kind of data loss because nobody
+     * is at a keyboard when it happens.
+     *
+     * The source reference is still written, and `lastSeenAt` still moves,
+     * so we keep knowing the posting is live out there — and because a
+     * reference now exists, `closeMissing` must also leave these rows
+     * alone. It does; see the guard there.
+     */
+    if (existing.adminManaged) {
+      await this.db.opportunity.update({
+        where: { id: existing.id },
+        data: { lastSeenAt: at, lastVerifiedAt: at },
+      });
+      await this.writeSourceRef(existing.id, job, sourceId, at, false);
+      return { opportunityId: existing.id, outcome: "unchanged" };
+    }
+
     const wasGone =
       existing.lifecycle === "CLOSED" || existing.lifecycle === "EXPIRED";
     const changed = existing.contentHash !== job.contentHash;
@@ -456,6 +480,25 @@ export class PrismaIngestionStore implements IngestionStore {
     });
   }
 
+  async countLiveRefs(sourceId: string): Promise<number> {
+    return this.db.opportunitySource.count({
+      where: { sourceId, disappearedAt: null },
+    });
+  }
+
+  async countMissingRefs(
+    sourceId: string,
+    seenExternalIds: string[],
+  ): Promise<number> {
+    return this.db.opportunitySource.count({
+      where: {
+        sourceId,
+        disappearedAt: null,
+        externalId: { notIn: seenExternalIds },
+      },
+    });
+  }
+
   async closeMissing(input: {
     sourceId: string;
     seenExternalIds: string[];
@@ -475,6 +518,14 @@ export class PrismaIngestionStore implements IngestionStore {
 
     if (stale.length === 0) return 0;
 
+    /*
+     * The decision about *whether* a closure this large is plausible lives
+     * in the pipeline, not here — see the mass-closure guard around its
+     * `closeMissing` call. Keeping it there rather than in each store
+     * means the rule is written once and applies to every store, instead
+     * of being a property of the database the test suite does not use.
+     */
+
     await this.db.opportunitySource.updateMany({
       where: { id: { in: stale.map((s) => s.id) } },
       data: { disappearedAt: at },
@@ -490,7 +541,13 @@ export class PrismaIngestionStore implements IngestionStore {
       if (alive > 0) continue;
 
       const result = await this.db.opportunity.updateMany({
-        where: { id: ref.opportunityId, lifecycle: { not: "CLOSED" } },
+        where: {
+          id: ref.opportunityId,
+          lifecycle: { not: "CLOSED" },
+          // An administrator closes their own listings. A source dropping
+          // a posting it once matched is not permission to retire one.
+          adminManaged: false,
+        },
         data: { lifecycle: "CLOSED", closedAt: at },
       });
       closed += result.count;
@@ -499,6 +556,14 @@ export class PrismaIngestionStore implements IngestionStore {
     return closed;
   }
 
+  /**
+   * Admin listings are included here, deliberately.
+   *
+   * Unlike closing, expiry is not a source's opinion — it is the deadline
+   * the administrator typed themselves arriving. Exempting their rows
+   * would leave visibly dead listings in the catalogue with a date in the
+   * past printed on them, which readers notice faster than we would.
+   */
   async expirePastDeadline(now: string): Promise<number> {
     const result = await this.db.opportunity.updateMany({
       where: {
@@ -515,10 +580,22 @@ export class PrismaIngestionStore implements IngestionStore {
   /**
    * How long a run may sit in RUNNING before it is presumed dead.
    *
-   * Generously above the slowest real run observed — a 650-posting board
-   * fetching a description per posting takes about twenty minutes.
+   * Was one hour, on the reasoning that a 650-posting board fetching a
+   * description per posting takes about twenty minutes. Hacker News broke
+   * that assumption: its "Who is hiring" thread is one board of ~900
+   * comments, and a complete run takes **76 minutes** measured. So every
+   * hnhiring run was reaped at sixty minutes and recorded as "the process
+   * stopped before reporting a result" — the source had listings in the
+   * catalogue and had never once been marked successful, which read as a
+   * crash and was really a stopwatch.
+   *
+   * Three hours now: comfortably above the slowest real run, still short
+   * enough that a genuinely dead run does not hide a source's last
+   * success for a day.
    */
-  private static readonly ABANDONED_RUN_MS = 60 * 60 * 1000;
+  private static readonly ABANDONED_RUN_MS = Number(
+    process.env.INGESTION_ABANDONED_RUN_MS ?? 3 * 60 * 60 * 1000,
+  );
 
   /**
    * The same reaping as `startSyncRun`, but for every source at once.

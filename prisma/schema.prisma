@@ -18,9 +18,15 @@ datasource db {
   provider = "postgresql"
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                   Enums                                    */
-/* -------------------------------------------------------------------------- */
+/**
+ * --------------------------------------------------------------------------
+ */
+/**
+ * Enums
+ */
+/**
+ * --------------------------------------------------------------------------
+ */
 
 enum OpportunityType {
   INTERNSHIP
@@ -79,6 +85,34 @@ enum SourceHealth {
   FAILING
   /// Never run, or disabled.
   UNKNOWN
+}
+
+/// What an account is allowed to do beyond its own data.
+///
+/// Deliberately not settable through any HTTP surface. Better Auth is told
+/// about this field with `input: false`, there is no endpoint that writes
+/// it, and the only way to grant ADMIN is `npm run grant-admin` on a
+/// machine that already holds DATABASE_URL.
+enum UserRole {
+  USER
+  ADMIN
+}
+
+/// Whether a listing is visible to the public, independent of its lifecycle.
+///
+/// This is a separate axis from `JobLifecycle` on purpose. Lifecycle answers
+/// "is this still live at the source" — an observation. Publication answers
+/// "has an administrator released this" — a decision. Folding a DRAFT state
+/// into the lifecycle enum would have made a human choice indistinguishable
+/// from a crawler's finding, and every lifecycle query would then have had
+/// to know about editorial state.
+///
+/// Everything ingested is PUBLISHED, because an automated source has already
+/// made the listing public elsewhere; nothing about a crawl is a draft.
+enum PublicationState {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
 }
 
 /// A listing's position in its lifecycle, as observed across syncs.
@@ -153,13 +187,66 @@ enum ApplicationStage {
   REJECTED
 }
 
-/* -------------------------------------------------------------------------- */
-/*                              Ingestion registry                            */
-/* -------------------------------------------------------------------------- */
+/// Why a notification was raised.
+///
+/// An enum rather than free text because every kind is also a *preference*
+/// the user can switch off, and a preference keyed by an arbitrary string
+/// is a preference that silently stops matching when a caller typos it.
+enum NotificationKind {
+  /// A newly ingested opportunity matched this user's profile.
+  NEW_MATCH
+  /// The periodic roll-up of everything new since the last digest.
+  DIGEST
+  /// New results for a search the user saved.
+  SAVED_SEARCH
+  /// A saved or in-progress opportunity closes soon.
+  DEADLINE
+  /// An application has sat in one stage long enough to be worth a nudge.
+  APPLICATION_FOLLOWUP
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  TELEGRAM
+}
+
+enum DeliveryStatus {
+  /// Queued, not yet attempted.
+  PENDING
+  SENT
+  /// Attempts exhausted. The row stays so the failure is visible.
+  FAILED
+  /// Deliberately not sent: the user disabled the channel, or there is no
+  /// address for it. Distinct from FAILED so a disabled channel never
+  /// looks like an outage.
+  SKIPPED
+}
+
+/// How often a saved search is allowed to notify.
+enum AlertFrequency {
+  /// As soon as a matching listing is ingested.
+  INSTANT
+  /// Rolled into the daily digest.
+  DAILY
+  WEEKLY
+  /// Keep the search, never notify.
+  OFF
+}
+
+/**
+ * --------------------------------------------------------------------------
+ */
+/**
+ * Ingestion registry
+ */
+/**
+ * --------------------------------------------------------------------------
+ */
 
 /// One row per connector. The registry the scheduler reads from.
 model Source {
-  id   String @id
+  id    String        @id
   /// Human-readable name shown in the UI's source filter.
   label String
   kind  ConnectorKind
@@ -167,16 +254,16 @@ model Source {
   enabled Boolean @default(false)
 
   /// How often the scheduler should run this source.
-  syncIntervalMinutes Int @default(360)
+  syncIntervalMinutes  Int @default(360)
   /// Minimum gap between individual HTTP calls, enforced per source.
   minRequestIntervalMs Int @default(1000)
   /// Hard cap on listings pulled per run, to bound a runaway source.
-  maxItemsPerRun Int @default(2000)
+  maxItemsPerRun       Int @default(2000)
 
-  lastSyncStartedAt   DateTime?
+  lastSyncStartedAt    DateTime?
   lastSuccessfulSyncAt DateTime?
-  lastFailureAt       DateTime?
-  lastError           String?
+  lastFailureAt        DateTime?
+  lastError            String?
 
   health              SourceHealth @default(UNKNOWN)
   consecutiveFailures Int          @default(0)
@@ -186,9 +273,9 @@ model Source {
   /// Terms-of-service / robots notes worth keeping next to the connector.
   complianceNote    String?
 
-  boards    SourceBoard[]
-  syncRuns  SyncRun[]
-  jobRefs   OpportunitySource[]
+  boards   SourceBoard[]
+  syncRuns SyncRun[]
+  jobRefs  OpportunitySource[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -222,9 +309,15 @@ model SourceBoard {
   @@index([sourceId, enabled])
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                  Companies                                 */
-/* -------------------------------------------------------------------------- */
+/**
+ * --------------------------------------------------------------------------
+ */
+/**
+ * Companies
+ */
+/**
+ * --------------------------------------------------------------------------
+ */
 
 model Company {
   id   String @id @default(cuid())
@@ -261,10 +354,10 @@ model DiscoveredCompany {
   careersUrl String
 
   /// Which ATS the detector thinks this is, if any.
-  detectedAts       String?
-  detectedBoardId   String?
+  detectedAts     String?
+  detectedBoardId String?
   /// 0..1 — how sure the detector is.
-  confidence        Float   @default(0)
+  confidence      Float   @default(0)
 
   /// Where the lead came from: "serpapi", "manual", "crawl".
   discoveredVia String
@@ -283,9 +376,15 @@ model DiscoveredCompany {
   @@index([detectedAts, promotedAt])
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                Opportunities                               */
-/* -------------------------------------------------------------------------- */
+/**
+ * --------------------------------------------------------------------------
+ */
+/**
+ * Opportunities
+ */
+/**
+ * --------------------------------------------------------------------------
+ */
 
 /// The canonical listing. One row per real-world job, however many sources
 /// reported it — see OpportunitySource for the per-source references.
@@ -336,13 +435,32 @@ model Opportunity {
   /// The canonical place to apply. Always a source URL, never synthesised.
   applicationUrl String
 
-  lifecycle JobLifecycle @default(NEW)
+  /// Public visibility. Ingested rows are PUBLISHED on arrival; only an
+  /// administrator's own drafts start anywhere else.
+  publication PublicationState @default(PUBLISHED)
+  /// When it was first released to the public catalogue. Drives "recently
+  /// added" for admin-authored listings, which have no employer postedAt
+  /// until an administrator supplies one.
+  publishedAt DateTime?
+
+  /// True when an administrator authored this row by hand.
+  ///
+  /// Internal only — it is never selected into a public API response. It
+  /// exists so automated cleanup can tell a hand-maintained listing from a
+  /// crawled one and leave it alone.
+  adminManaged Boolean @default(false)
+
+  /// Audit trail for admin-authored rows. Null on everything ingested.
+  createdByUserId String?
+  updatedByUserId String?
+
+  lifecycle      JobLifecycle @default(NEW)
   /// When this listing was last seen in any source feed.
-  lastSeenAt   DateTime  @default(now())
+  lastSeenAt     DateTime     @default(now())
   /// When we last confirmed it is still live at the source.
-  lastVerifiedAt DateTime @default(now())
-  closedAt     DateTime?
-  reopenedAt   DateTime?
+  lastVerifiedAt DateTime     @default(now())
+  closedAt       DateTime?
+  reopenedAt     DateTime?
 
   /// Hash of the fields that matter, to detect real content changes.
   contentHash String?
@@ -358,15 +476,22 @@ model Opportunity {
   linkFinalUrl   String?
   linkNote       String?
 
-  sources      OpportunitySource[]
-  savedBy      SavedOpportunity[]
-  applications Application[]
-  intelligence JobIntelligence?
+  sources           OpportunitySource[]
+  savedBy           SavedOpportunity[]
+  applications      Application[]
+  intelligence      JobIntelligence?
   extractionHistory ExtractionHistory[]
+  dismissedBy       DismissedOpportunity[]
+  views             OpportunityView[]
+  notifications     Notification[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  /// Every public query filters on publication, so it leads the indexes
+  /// that back the catalogue.
+  @@index([publication, lifecycle])
+  @@index([adminManaged])
   @@index([type, lifecycle])
   @@index([companyId])
   @@index([lifecycle, lastSeenAt])
@@ -406,7 +531,7 @@ model OpportunitySource {
   source   Source @relation(fields: [sourceId], references: [id])
 
   /// The source's own identifier for this posting.
-  externalId String
+  externalId  String
   /// The source's own URL for this posting.
   externalUrl String
 
@@ -430,9 +555,15 @@ model OpportunitySource {
   @@index([sourceId, lastSeenAt])
 }
 
-/* -------------------------------------------------------------------------- */
-/*                            Sync runs & diagnostics                         */
-/* -------------------------------------------------------------------------- */
+/**
+ * --------------------------------------------------------------------------
+ */
+/**
+ * Sync runs & diagnostics
+ */
+/**
+ * --------------------------------------------------------------------------
+ */
 
 model SyncRun {
   id String @id @default(cuid())
@@ -440,21 +571,21 @@ model SyncRun {
   sourceId String
   source   Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
 
-  status      SyncStatus @default(RUNNING)
-  startedAt   DateTime   @default(now())
-  finishedAt  DateTime?
-  durationMs  Int?
+  status     SyncStatus @default(RUNNING)
+  startedAt  DateTime   @default(now())
+  finishedAt DateTime?
+  durationMs Int?
 
   boardsAttempted Int @default(0)
   boardsSucceeded Int @default(0)
 
-  itemsFetched   Int @default(0)
-  itemsRejected  Int @default(0)
-  itemsCreated   Int @default(0)
-  itemsUpdated   Int @default(0)
-  itemsUnchanged Int @default(0)
-  itemsClosed    Int @default(0)
-  itemsReopened  Int @default(0)
+  itemsFetched     Int @default(0)
+  itemsRejected    Int @default(0)
+  itemsCreated     Int @default(0)
+  itemsUpdated     Int @default(0)
+  itemsUnchanged   Int @default(0)
+  itemsClosed      Int @default(0)
+  itemsReopened    Int @default(0)
   duplicatesMerged Int @default(0)
 
   /// Non-fatal problems: a board that 404'd, a listing that failed validation.
@@ -483,9 +614,15 @@ model SyncLogEntry {
   @@index([syncRunId, createdAt])
 }
 
-/* -------------------------------------------------------------------------- */
-/*                              Product surface                               */
-/* -------------------------------------------------------------------------- */
+/**
+ * --------------------------------------------------------------------------
+ */
+/**
+ * Product surface
+ */
+/**
+ * --------------------------------------------------------------------------
+ */
 
 model User {
   id String @id @default(cuid())
@@ -498,12 +635,18 @@ model User {
   name          String  @default("")
   image         String?
 
+  /// Defaults to USER for every account, including ones created before this
+  /// column existed. There is no self-service path to ADMIN — see UserRole.
+  role UserRole @default(USER)
+
   /// Better Auth owns these three relations. Credentials live in Account
   /// (hashed by scrypt); this app never reads or writes them directly.
-  sessions     Session[]
-  accounts     Account[]
+  sessions Session[]
+  accounts Account[]
 
-  /* --- profile, filled in during onboarding and editable afterwards --- */
+  /**
+   * --- profile, filled in during onboarding and editable afterwards ---
+   */
   headline String?
   bio      String? @db.Text
   location String?
@@ -531,13 +674,19 @@ model User {
   /// user has not been through it — it does not block anything.
   onboardedAt DateTime?
 
-  links                Json?
+  links Json?
+
+  /// Notification preferences. Shape and defaults live in
+  /// src/server/notifications/settings.ts — null means "never touched",
+  /// which reads as the defaults, not as everything disabled.
   notificationSettings Json?
 
   saved         SavedOpportunity[]
   applications  Application[]
   notifications Notification[]
   alerts        Alert[]
+  dismissed     DismissedOpportunity[]
+  views         OpportunityView[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -605,28 +754,37 @@ model RateLimit {
 }
 
 /// A saved search the user wants to be told about.
-///
-/// Nothing delivers alerts yet. The rows are real and user-owned, and the UI
-/// says plainly that delivery is not built — an alert that silently never
-/// fires would be worse than no alert feature.
 model Alert {
   id String @id @default(cuid())
 
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  name String
+  name  String
   /// The Explore query string this alert watches, e.g. "type=INTERNSHIP&paid=1".
   query String
 
-  enabled     Boolean   @default(true)
-  lastRunAt   DateTime?
-  lastSeenJob String?
+  enabled   Boolean        @default(true)
+  frequency AlertFrequency @default(DAILY)
+
+  /// Watermark. Only listings that entered the catalogue strictly after
+  /// this are candidates, which is what stops a re-run from re-announcing
+  /// the same results. Set to the run time *after* a successful scan, so a
+  /// scan that crashes half way repeats rather than skips.
+  lastRunAt      DateTime?
+  /// The newest opportunity id this alert has already reported. Kept
+  /// alongside lastRunAt because two listings can share a createdAt to the
+  /// millisecond.
+  lastSeenJob    String?
+  /// When this alert last produced a notification, as opposed to merely
+  /// being scanned. Drives the frequency floor.
+  lastNotifiedAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([userId])
+  @@index([enabled, frequency])
 }
 
 model SavedOpportunity {
@@ -669,26 +827,122 @@ model Application {
   @@index([userId, updatedAt])
 }
 
+/// One event worth telling one person about.
+///
+/// The notification and its *delivery* are deliberately separate rows. A
+/// notification is decided once; it may then be carried by several channels,
+/// each of which can fail and be retried independently. Collapsing the two
+/// means a failed email either loses the in-app copy or duplicates it.
 model Notification {
   id String @id @default(cuid())
 
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  kind  String
+  kind  NotificationKind
   title String
-  body  String
+  body  String           @db.Text
   href  String?
-  read  Boolean @default(false)
+  read  Boolean          @default(false)
+
+  /// Stable identity of the underlying event, e.g.
+  /// `new-match:<userId>:<opportunityId>` or `digest:<userId>:2026-12-13`.
+  ///
+  /// Unique, and the only thing standing between a retried job and a user
+  /// being told the same thing twice. Dedupe cannot be done on content:
+  /// two different events can produce identical text.
+  dedupeKey String @unique
+
+  /// What the notification is about, when it is about one listing. Used to
+  /// suppress repeats and to clean up when a listing is withdrawn.
+  opportunityId String?
+  opportunity   Opportunity? @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
 
+  deliveries NotificationDelivery[]
+
   @@index([userId, read])
+  @@index([userId, createdAt])
+  @@index([userId, kind, createdAt])
 }
 
-/* -------------------------------------------------------------------------- */
-/*                            Job intelligence layer                          */
-/* -------------------------------------------------------------------------- */
+/// One attempt-tracked copy of a notification on one channel.
+model NotificationDelivery {
+  id String @id @default(cuid())
+
+  notificationId String
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  channel NotificationChannel
+  status  DeliveryStatus      @default(PENDING)
+
+  attempts  Int       @default(0)
+  /// The last transport error, for the operator. Never shown to the user
+  /// and never contains the destination address.
+  lastError String?   @db.Text
+  sentAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// One row per channel per notification: the insert itself is the lock
+  /// that stops two workers sending the same email.
+  @@unique([notificationId, channel])
+  @@index([status, createdAt])
+}
+
+/// "Not interested." Removes a listing from everything personalised.
+///
+/// Stored rather than hidden client-side: the point is that the listing
+/// stops being *selected*, including by the jobs that send email, which run
+/// nowhere near a browser.
+model DismissedOpportunity {
+  id String @id @default(cuid())
+
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  opportunityId String
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  /// Optional, user-chosen. Never inferred.
+  reason String?
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, opportunityId])
+  @@index([userId])
+}
+
+/// That a user opened a listing, and when they last did.
+///
+/// One row per pair, updated in place — a view log would grow without
+/// bound for no gain, since the only questions asked of it are "have they
+/// seen this?" and "what were they just looking at?".
+model OpportunityView {
+  id String @id @default(cuid())
+
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  opportunityId String
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  views    Int      @default(1)
+  viewedAt DateTime @default(now())
+
+  @@unique([userId, opportunityId])
+  @@index([userId, viewedAt])
+}
+
+/**
+ * --------------------------------------------------------------------------
+ */
+/**
+ * Job intelligence layer
+ */
+/**
+ * --------------------------------------------------------------------------
+ */
 
 /// Canonical skill taxonomy. Seeded from src/server/intelligence/taxonomy.
 model Skill {
@@ -722,7 +976,9 @@ model JobIntelligence {
   /// Lets an unchanged description skip re-extraction.
   descriptionHash   String?
 
-  /* --- eligibility. Null means the employer did not state it. --- */
+  /**
+   * --- eligibility. Null means the employer did not state it. ---
+   */
   gradBatches        Int[]
   minCgpa            Float?
   maxBacklogs        Int?
@@ -731,7 +987,9 @@ model JobIntelligence {
   minExperienceYears Int?
   maxExperienceYears Int?
 
-  /* --- role shape --- */
+  /**
+   * --- role shape ---
+   */
   responsibilities  String[]
   qualifications    String[]
   requiredDocuments String[]
@@ -741,18 +999,20 @@ model JobIntelligence {
   durationMonths    Float?
   deadline          DateTime?
 
-  /* --- compensation. rawText is the truth; the INR figures are estimates. --- */
-  compensationKind    CompensationKind @default(UNDISCLOSED)
-  compensationRaw     String?
-  currency            String?
-  salaryPeriod        String?
-  salaryMin           Int?
-  salaryMax           Int?
-  monthlyInrMin       Int?
-  monthlyInrMax       Int?
-  conversionRate      Float?
-  conversionRateDate  String?
-  isApproximate       Boolean          @default(false)
+  /**
+   * --- compensation. rawText is the truth; the INR figures are estimates. ---
+   */
+  compensationKind   CompensationKind @default(UNDISCLOSED)
+  compensationRaw    String?
+  currency           String?
+  salaryPeriod       String?
+  salaryMin          Int?
+  salaryMax          Int?
+  monthlyInrMin      Int?
+  monthlyInrMax      Int?
+  conversionRate     Float?
+  conversionRateDate String?
+  isApproximate      Boolean          @default(false)
 
   /// Always the source's own URL.
   applicationUrl String
@@ -899,15 +1159,15 @@ model ExtractionHistory {
   overallConfidence Float            @default(0)
 
   /// "extracted", "skipped-unchanged", "failed".
-  outcome String
+  outcome         String
   /// Which extractors ran.
-  pipeline String[]
+  pipeline        String[]
   /// Fields the LLM contributed, if any.
-  llmFilled String[]
+  llmFilled       String[]
   /// Fields that were populated by this attempt.
   populatedFields String[]
   /// Why it was re-run: "new", "description-changed", "version-bump", "forced".
-  trigger String
+  trigger         String
 
   error    String?
   warnings String[]
@@ -953,8 +1213,8 @@ model LlmUsageDay {
 model LlmRequestLog {
   id String @id @default(cuid())
 
-  provider String
-  model    String
+  provider      String
+  model         String
   /// Null for calls not tied to a specific job, e.g. the verify script.
   opportunityId String?
 

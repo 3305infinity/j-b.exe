@@ -101,7 +101,12 @@ export function CrowdCanvas({
   // Held in a ref so an inline callback from the caller does not count as
   // a dependency change and tear down the whole crowd on every render.
   const onReadyRef = React.useRef(onReady);
-  onReadyRef.current = onReady;
+  // Updated in an effect, not during render: React may render a component
+  // and throw the result away, and a ref written on that pass would keep
+  // a callback from a render that never committed.
+  React.useEffect(() => {
+    onReadyRef.current = onReady;
+  }, [onReady]);
 
   React.useEffect(() => {
     const el = canvasRef.current;

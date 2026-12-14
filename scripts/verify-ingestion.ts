@@ -21,6 +21,8 @@ import {
   detectFromHtml,
   detectFromUrl,
 } from "../src/server/ingestion/discovery/ats-detect";
+import { parseEvents } from "../src/server/ingestion/connectors/mlh";
+import { slugFromWebsite } from "../src/server/ingestion/discovery/wikidata";
 import { createHttpClient } from "../src/server/ingestion/http";
 import {
   classifyMode,
@@ -1157,6 +1159,95 @@ check(
 check(
   "ignores a non-ATS URL",
   detectFromUrl("https://example.com/careers") === null,
+);
+
+/* ======================================================================== */
+section("MLH — schema.org microdata");
+
+/*
+ * A trimmed copy of the real markup, including the pieces that make naive
+ * parsing wrong: the event name lives in an <h4> rather than in an
+ * itemProp, while `itemProp="name"` belongs to the nested Place — and MLH
+ * injects an HTML comment inside it.
+ */
+const MLH_HTML = `
+<a itemScope="" itemType="https://schema.org/Event">
+  <meta itemProp="url" content="https://s3.hackprix.tech/"/>
+  <meta itemProp="eventAttendanceMode" content="https://schema.org/OfflineEventAttendanceMode"/>
+  <meta itemProp="isAccessibleForFree" content="true"/>
+  <meta itemProp="startDate" content="2026-06-13T12:00:00Z"/>
+  <meta itemProp="endDate" content="2026-06-14T23:59:59Z"/>
+  <div itemProp="location" itemScope="" itemType="https://schema.org/Place">
+    <span itemProp="name">Hyderabad<!-- -->, Telangana</span>
+    <div itemProp="address" itemScope="" itemType="https://schema.org/PostalAddress">
+      <meta itemProp="addressLocality" content="Hyderabad"/>
+      <meta itemProp="addressRegion" content="Telangana"/>
+      <meta itemProp="addressCountry" content="IN"/>
+    </div>
+  </div>
+  <h4 class="font-bold line-clamp-2">HackPrix Season 3</h4>
+</a>
+<a itemScope="" itemType="https://schema.org/Event">
+  <meta itemProp="url" content="https://events.mlh.io/events/14302-ghw"/>
+  <meta itemProp="eventAttendanceMode" content="https://schema.org/OnlineEventAttendanceMode"/>
+  <meta itemProp="startDate" content="2026-01-05T00:00:00Z"/>
+  <h4 class="font-bold">Global Hack Week: Hacking for Good</h4>
+</a>`;
+
+const mlhEvents = parseEvents(MLH_HTML);
+
+check("parses both events", mlhEvents.length === 2, String(mlhEvents.length));
+check(
+  "takes the name from the heading, not the nested Place",
+  mlhEvents[0]?.name === "HackPrix Season 3",
+  mlhEvents[0]?.name,
+);
+check(
+  "reads the registration URL",
+  mlhEvents[0]?.url === "https://s3.hackprix.tech/",
+);
+check(
+  "reads the ISO country from the postal address",
+  mlhEvents[0]?.country === "IN",
+  mlhEvents[0]?.country,
+);
+check(
+  "reads locality and region",
+  mlhEvents[0]?.locality === "Hyderabad" && mlhEvents[0]?.region === "Telangana",
+);
+check("reads the start date", mlhEvents[0]?.startDate === "2026-06-13T12:00:00Z");
+check(
+  "an online event with no address parses without one",
+  mlhEvents[1]?.country === undefined &&
+    mlhEvents[1]?.attendanceMode?.includes("Online") === true,
+);
+check(
+  "an event with no url is skipped rather than half-built",
+  parseEvents('<a itemType="https://schema.org/Event"><h4>No link</h4></a>')
+    .length === 0,
+);
+check(
+  "markup with no Event microdata yields nothing",
+  parseEvents("<html><body><p>Season page redesigned.</p></body></html>")
+    .length === 0,
+);
+
+check(
+  "a domain becomes the board slug an ATS would use",
+  slugFromWebsite("https://www.razorpay.com/") === "razorpay",
+);
+check(
+  "a two-part suffix does not become the slug",
+  slugFromWebsite("https://infosys.co.in/careers") === "infosys",
+  String(slugFromWebsite("https://infosys.co.in/careers")),
+);
+check(
+  "a page hosted on someone else's platform is refused",
+  slugFromWebsite("https://someone.github.io/") === null,
+);
+check(
+  "an IP address is refused",
+  slugFromWebsite("http://203.0.113.5/jobs") === null,
 );
 
 check(

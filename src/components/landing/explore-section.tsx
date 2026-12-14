@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import useSWR from "swr";
-import { AlertTriangle, Flame, SearchX, X } from "lucide-react";
+import { AlertTriangle, SearchX, X } from "lucide-react";
 
 import { SectionHeading } from "@/components/landing/section-heading";
 import { useSearch } from "@/components/providers/search-provider";
@@ -73,20 +73,10 @@ export function ExploreSection() {
       <div className="mx-auto max-w-[1180px] px-5">
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
           <SectionHeading
-            eyebrow="Explore"
-            icon={Flame}
             title={
-              indiaFirst ? (
-                <>
-                  Recently added{" "}
-                  <em className="italic">in India</em>
-                </>
-              ) : (
-                <>
-                  Recently added and{" "}
-                  <em className="italic">closing soon</em>
-                </>
-              )
+              indiaFirst
+                ? "Recently added in India"
+                : "Recently added and closing soon"
             }
             description={
               indiaFirst

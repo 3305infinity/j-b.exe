@@ -35,6 +35,7 @@ import { OrgMark } from "@/components/ui/opportunity-card";
 import { Card, CardTitle } from "@/components/ui/surface";
 import { useApplications } from "@/hooks/use-applications";
 import { useRequireAuth } from "@/hooks/use-auth";
+import { useRecordView } from "@/hooks/use-my-opportunities";
 import { useSaved } from "@/hooks/use-saved";
 import {
   describeCompensation,
@@ -286,8 +287,20 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
   const { track, byOpportunity } = useApplications();
   const { ensureSignedIn } = useRequireAuth();
   const { toast } = useToast();
+  const recordView = useRecordView();
 
   const [busy, setBusy] = React.useState<"save" | "track" | null>(null);
+
+  /*
+   * Records that this listing was opened.
+   *
+   * Feeds "recently viewed" on My Opportunities, and nothing else — it is
+   * not used to rank, and it never leaves the account. Fire-and-forget: a
+   * failed write must not interrupt reading the page.
+   */
+  React.useEffect(() => {
+    recordView(job.id);
+  }, [job.id, recordView]);
 
   const intel = job.intelligence;
   const saved = isSaved(job.id);
@@ -319,6 +332,14 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
   );
 
   const primarySource = job.sources.find((s) => s.isPrimary) ?? job.sources[0];
+  /*
+   * Not every listing came from a feed. The provenance card below is
+   * written in the language of boards — "last seen at source", "still
+   * appearing in this source's feed" — which is both wrong and a tell for
+   * a listing entered by hand. Where that language does not apply, the
+   * card says less rather than saying something untrue.
+   */
+  const hasSources = job.sources.length > 0;
   const applyLabel = typeMeta?.applyLabel ?? "Apply";
 
   async function onSave() {
@@ -755,9 +776,10 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
                 </div>
               ))}
 
-              {job.sources.length === 0 && (
-                <p className="text-[12px] text-muted-2">
-                  No source reference recorded.
+              {!hasSources && (
+                <p className="text-[12px] leading-relaxed text-muted-2">
+                  Listed directly on J*B Finder. Use the apply link to reach
+                  the organiser’s own page.
                 </p>
               )}
             </div>
@@ -771,7 +793,10 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
               {(
                 [
                   ["First discovered", job.freshness.firstSeenAt],
-                  ["Last seen at source", job.freshness.lastSeenAt],
+                  [
+                    hasSources ? "Last seen at source" : "Last checked",
+                    job.freshness.lastSeenAt,
+                  ],
                   ["Last confirmed live", job.freshness.lastVerifiedAt],
                   ["Details last changed", job.freshness.contentUpdatedAt],
                 ] as const
@@ -787,9 +812,11 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
 
             <p className="mt-2.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-muted-2">
               <Clock className="mt-px size-3 shrink-0" />
-              {job.freshness.stillListedAtSource
-                ? "Still appearing in this source's feed. We do not test the application link itself — open it to be sure."
-                : "No longer appearing in this source's feed."}
+              {!hasSources
+                ? "We do not test the application link itself — open it to be sure."
+                : job.freshness.stillListedAtSource
+                  ? "Still appearing in this source's feed. We do not test the application link itself — open it to be sure."
+                  : "No longer appearing in this source's feed."}
             </p>
 
             {intel && (

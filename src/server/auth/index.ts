@@ -230,6 +230,15 @@ export const auth = betterAuth({
      */
     additionalFields: {
       onboardedAt: { type: "date", required: false, input: false },
+      /*
+       * `input: false` is the whole security of this field. It tells Better
+       * Auth to drop `role` if it ever arrives in a sign-up or update body,
+       * so POSTing `{ email, password, role: "ADMIN" }` at the registration
+       * endpoint creates an ordinary user. There is no endpoint, anywhere,
+       * that writes this column — it is set by `npm run grant-admin` from a
+       * terminal, and read back out of the database on every request.
+       */
+      role: { type: "string", required: false, input: false },
     },
   },
 

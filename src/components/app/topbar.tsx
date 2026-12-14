@@ -28,19 +28,24 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Avatar } from "@/components/ui/surface";
-import { useNotifications } from "@/hooks/use-notifications";
+import {
+  useNotifications,
+  type NotificationKind,
+} from "@/hooks/use-notifications";
 import { useProfile } from "@/hooks/use-profile";
 import { useMounted } from "@/hooks/use-mounted";
 import { useAuth, useSignOut } from "@/hooks/use-auth";
 import { useTheme } from "@/hooks/use-theme";
 import { cn, formatRelativeFromIso } from "@/lib/utils";
 
-const NOTIFICATION_ICON = {
-  deadline: Flame,
-  match: Sparkles,
-  update: TrendingUp,
-  streak: Flame,
-} as const;
+/** Keyed on the NotificationKind enum the server actually sends. */
+const NOTIFICATION_ICON: Record<NotificationKind, typeof Flame> = {
+  DEADLINE: Flame,
+  NEW_MATCH: Sparkles,
+  SAVED_SEARCH: Sparkles,
+  DIGEST: TrendingUp,
+  APPLICATION_FOLLOWUP: TrendingUp,
+};
 
 function NotificationsMenu() {
   const { notifications, unreadCount, markRead, markAllRead } =
@@ -82,8 +87,8 @@ function NotificationsMenu() {
         <div className="max-h-[360px] overflow-y-auto p-1.5">
           {notifications.length === 0 && (
             <p className="px-3.5 py-8 text-center text-[13px] text-muted-2">
-              Nothing yet. Deadline reminders and new matches will appear here
-              once sources are connected.
+              Nothing yet. New matches, deadline reminders and saved-search
+              results appear here.
             </p>
           )}
 

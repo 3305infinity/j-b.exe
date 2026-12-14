@@ -1,7 +1,7 @@
 "use client";
 
 import useSWR from "swr";
-import { ArrowUpRight, LayoutGrid, Sparkles } from "lucide-react";
+import { ArrowUpRight, Sparkles } from "lucide-react";
 
 import { SectionHeading } from "@/components/landing/section-heading";
 import { useSearch } from "@/components/providers/search-provider";
@@ -29,15 +29,8 @@ export function CategoriesSection() {
     >
       <div className="mx-auto max-w-[1180px] px-5">
         <SectionHeading
-          eyebrow="Categories"
-          icon={LayoutGrid}
           align="center"
-          title={
-            <>
-              Every kind of opportunity,{" "}
-              <em className="italic">one place</em>
-            </>
-          }
+          title="Every kind of opportunity, one place"
           description="Career growth isn't only job boards. J*B Finder tracks the contests, grants and programs that actually move a student's résumé forward."
         />
 

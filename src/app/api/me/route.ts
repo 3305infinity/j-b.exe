@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getPrisma } from "@/server/db";
+import { enforceRateLimit } from "@/server/net/rate-limit";
 import { requireUser } from "@/server/session";
 
 export const dynamic = "force-dynamic";
@@ -205,6 +206,9 @@ export async function PATCH(request: Request) {
   const guard = await requireUser();
   if (!guard.ok) return guard.response;
 
+  const limited = await enforceRateLimit("user:write", guard.user.id);
+  if (limited) return limited;
+
   const body = (await request.json().catch(() => ({}))) as Record<
     string,
     unknown
@@ -270,6 +274,9 @@ export async function PATCH(request: Request) {
 export async function DELETE() {
   const guard = await requireUser();
   if (!guard.ok) return guard.response;
+
+  const limited = await enforceRateLimit("user:write", guard.user.id);
+  if (limited) return limited;
 
   await getPrisma().user.update({
     where: { id: guard.user.id },

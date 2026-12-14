@@ -3,6 +3,7 @@ import { ashbyConnector } from "@/server/ingestion/connectors/ashby";
 import { codeforcesConnector } from "@/server/ingestion/connectors/codeforces";
 import { devfolioConnector } from "@/server/ingestion/connectors/devfolio";
 import { devpostConnector } from "@/server/ingestion/connectors/devpost";
+import { mlhConnector } from "@/server/ingestion/connectors/mlh";
 import { arbeitnowConnector } from "@/server/ingestion/connectors/arbeitnow";
 import { hnHiringConnector } from "@/server/ingestion/connectors/hnhiring";
 import { jobicyConnector } from "@/server/ingestion/connectors/jobicy";
@@ -32,6 +33,7 @@ const IMPLEMENTED: JobConnector[] = [
   // were all at zero: the six ATS connectors are job boards and cannot
   // structurally carry them.
   devpostConnector,
+  mlhConnector,
   devfolioConnector,
   // Competitive programming, which the hackathon platforms do not carry:
   // COMPETITION was at zero while HACKATHON had 73.

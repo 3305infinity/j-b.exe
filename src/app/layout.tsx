@@ -50,8 +50,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      // `dark` is the default; the init script below corrects it before paint.
-      className={`${sans.variable} ${display.variable} ${mono.variable} dark h-full`}
+      /*
+        No `dark` class: light is what a first visit gets, and what the
+        server renders. The init script below adds `dark` before paint
+        for anyone who has chosen it, so there is still no flash.
+
+        This must agree with `getServerSnapshot` in use-theme and with
+        the fallback in `themeInitScript`. All three say light.
+      */
+      className={`${sans.variable} ${display.variable} ${mono.variable} h-full`}
       suppressHydrationWarning
     >
       <head>

@@ -61,6 +61,25 @@ export const QUEUE_NAMES = {
   deadlineReminders: "deadline-reminders",
   /** Sunday Wrapped digests. */
   weeklyWrapped: "weekly-wrapped",
+  /**
+   * Scan saved searches and raise notifications for new results.
+   *
+   * Carries the frequency band it is scanning, so the instant band can run
+   * every few minutes without the daily and weekly bands being re-scanned
+   * at the same cadence.
+   */
+  alertScan: "alert-scan",
+  /** Find listings that newly match a profile, and the periodic roll-up. */
+  matchScan: "match-scan",
+  /**
+   * Deliver whatever notifications are PENDING.
+   *
+   * Separate from every producer above, and that separation is the point:
+   * a producer's job is done once the row is written, so a mail server
+   * being down cannot cause the *decision* to be recomputed and retried.
+   * This queue only ever re-attempts the send.
+   */
+  notificationDelivery: "notification-delivery",
 } as const;
 
 export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];
@@ -91,8 +110,16 @@ export interface JobPayloads {
     opportunityIds?: string[];
     limit?: number;
   };
-  [QUEUE_NAMES.deadlineReminders]: { userId: string; opportunityId: string };
-  [QUEUE_NAMES.weeklyWrapped]: { userId: string };
+  [QUEUE_NAMES.deadlineReminders]: Record<string, never>;
+  [QUEUE_NAMES.weeklyWrapped]: Record<string, never>;
+  [QUEUE_NAMES.alertScan]: {
+    frequencies?: ("INSTANT" | "DAILY" | "WEEKLY")[];
+  };
+  [QUEUE_NAMES.matchScan]: {
+    /** Omit for the per-match scan; set for the roll-up. */
+    digest?: "DAILY" | "WEEKLY";
+  };
+  [QUEUE_NAMES.notificationDelivery]: { limit?: number };
 }
 
 let connection: IORedis | null = null;
@@ -292,7 +319,106 @@ export async function scheduleAllSources(): Promise<{
     );
   }
 
+  await scheduleNotifications();
+
   return { scheduled, skipped };
+}
+
+/**
+ * The notification cadences.
+ *
+ * Deliberately different intervals, because the cost of being late differs
+ * per kind. A missed instant alert is a missed opportunity; a digest that
+ * goes out an hour late is a digest.
+ *
+ * Delivery runs far more often than any producer: it is the retry path, and
+ * a notification stuck PENDING because a mail server blinked should leave
+ * within minutes, not wait for the next digest.
+ */
+export async function scheduleNotifications(): Promise<string[]> {
+  if (!isQueueEnabled()) return [];
+
+  const scheduled: string[] = [];
+
+  const plan: {
+    queue: QueueName;
+    key: string;
+    everyMs: number;
+    data: Record<string, unknown>;
+  }[] = [
+    {
+      queue: QUEUE_NAMES.notificationDelivery,
+      key: "notifications:deliver",
+      everyMs: Number(process.env.NOTIFY_DELIVER_MS ?? 2 * 60_000),
+      data: { limit: 100 },
+    },
+    {
+      queue: QUEUE_NAMES.alertScan,
+      key: "alerts:instant",
+      everyMs: Number(process.env.NOTIFY_INSTANT_MS ?? 15 * 60_000),
+      data: { frequencies: ["INSTANT"] },
+    },
+    {
+      queue: QUEUE_NAMES.alertScan,
+      key: "alerts:daily",
+      everyMs: 6 * 60 * 60_000,
+      data: { frequencies: ["DAILY", "WEEKLY"] },
+    },
+    {
+      queue: QUEUE_NAMES.matchScan,
+      key: "matches:new",
+      everyMs: Number(process.env.NOTIFY_MATCH_MS ?? 6 * 60 * 60_000),
+      data: {},
+    },
+    /*
+     * Both digest bands are scanned every three hours rather than once a
+     * day. The producer's own dedupe key is the calendar period, so a
+     * frequent scan cannot send twice — but a once-daily scan that happens
+     * to fail means no digest at all that day.
+     */
+    {
+      queue: QUEUE_NAMES.matchScan,
+      key: "matches:digest-daily",
+      everyMs: 3 * 60 * 60_000,
+      data: { digest: "DAILY" },
+    },
+    {
+      queue: QUEUE_NAMES.matchScan,
+      key: "matches:digest-weekly",
+      everyMs: 12 * 60 * 60_000,
+      data: { digest: "WEEKLY" },
+    },
+    {
+      queue: QUEUE_NAMES.deadlineReminders,
+      key: "deadlines:daily",
+      everyMs: Number(process.env.NOTIFY_DEADLINE_MS ?? 6 * 60 * 60_000),
+      data: {},
+    },
+    {
+      queue: QUEUE_NAMES.weeklyWrapped,
+      key: "followups:daily",
+      everyMs: 24 * 60 * 60_000,
+      data: {},
+    },
+  ];
+
+  for (const entry of plan) {
+    const queue = getQueue(entry.queue);
+    if (!queue) continue;
+
+    await queue.upsertJobScheduler(
+      entry.key,
+      { every: entry.everyMs },
+      {
+        name: entry.queue,
+        data: entry.data,
+        opts: { removeOnComplete: 20, removeOnFail: 100, ...RETRY_POLICY },
+      },
+    );
+    scheduled.push(entry.key);
+  }
+
+  return scheduled;
 }
 
 /* -------------------------------------------------------------------------- */

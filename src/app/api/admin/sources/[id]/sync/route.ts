@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { enforceRateLimit } from "@/server/net/rate-limit";
+import { requireAdmin } from "@/server/session";
 import { runSync } from "@/server/ingestion/pipeline";
 import { getConnector } from "@/server/ingestion/registry";
 import { createStore } from "@/server/ingestion/store";
@@ -18,6 +20,14 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  // Administrators only. Before this, every handler under /api/admin
+  // answered any caller on the internet.
+  const guard = await requireAdmin();
+  if (!guard.ok) return guard.response;
+
+  const limited = await enforceRateLimit("admin:sync", guard.user.id);
+  if (limited) return limited;
+
   const { id } = await params;
 
   const connector = getConnector(id);

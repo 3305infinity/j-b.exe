@@ -1,9 +1,11 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Building2,
+  ClipboardList,
   CheckCircle2,
   Database,
   Lock,
@@ -278,10 +280,20 @@ export function AdminView() {
         title="Ingestion engine"
         description="Source registry, coverage, sync history and company discovery."
         action={
-          <Button variant="secondary" size="sm" onClick={load}>
-            <RefreshCw />
-            Refresh
-          </Button>
+          <div className="flex gap-2">
+            {/* The other half of the console: listings we write ourselves,
+                as opposed to the sources that fetch them. */}
+            <Button size="sm" asChild>
+              <Link href="/admin/jobs">
+                <ClipboardList />
+                Listings
+              </Link>
+            </Button>
+            <Button variant="secondary" size="sm" onClick={load}>
+              <RefreshCw />
+              Refresh
+            </Button>
+          </div>
         }
       />
 

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { enforceRateLimit } from "@/server/net/rate-limit";
+import { requireAdmin } from "@/server/session";
 import { createCatalog } from "@/server/catalog";
 import { EXTRACTION_VERSION } from "@/server/intelligence/extract";
 import { extractByIds } from "@/server/pipeline/orchestrator";
@@ -21,6 +23,15 @@ const MAX_INLINE = 50;
  * block the request; falls back to running inline, capped, otherwise.
  */
 export async function POST(request: Request) {
+  // Administrators only. Before this, every handler under /api/admin
+  // answered any caller on the internet — and this one spends model
+  // credits per call, so an open one was a bill as well as a hole.
+  const guard = await requireAdmin();
+  if (!guard.ok) return guard.response;
+
+  const limited = await enforceRateLimit("admin:reprocess", guard.user.id);
+  if (limited) return limited;
+
   const body = (await request.json().catch(() => ({}))) as {
     opportunityIds?: string[];
     staleOnly?: boolean;

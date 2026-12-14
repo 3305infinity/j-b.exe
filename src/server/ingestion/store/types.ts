@@ -189,6 +189,24 @@ export interface IngestionStore {
     now: string;
   }): Promise<number>;
 
+  /**
+   * How many of this source's listings are currently live.
+   *
+   * Read *before* ingesting, so the figure is the size of the catalogue
+   * this run is about to judge rather than that plus whatever the run has
+   * just added. Lives on the store because only the store can count rows;
+   * what counts as too large a closure is the pipeline's judgement.
+   */
+  countLiveRefs(sourceId: string): Promise<number>;
+
+  /**
+   * How many live listings this run did not see — exactly the set
+   * `closeMissing` would retire. Counted rather than inferred, because
+   * subtracting what the feed returned from what is stored double-counts
+   * every listing the run has just created.
+   */
+  countMissingRefs(sourceId: string, seenExternalIds: string[]): Promise<number>;
+
   /** Moves past-deadline listings to EXPIRED. Returns how many. */
   expirePastDeadline(now: string): Promise<number>;
 

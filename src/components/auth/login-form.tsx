@@ -49,18 +49,45 @@ export function LoginForm() {
     setError(null);
     setBusy(true);
 
-    const { error: failure } = await signIn.email({ email, password });
+    /*
+     * Every exit from here either navigates or says why it didn't.
+     *
+     * `signIn.email` was awaited without a try/catch, so anything that
+     * threw rather than returning an `error` — a dropped connection, a
+     * 500 from the auth route, a parse failure — escaped as an unhandled
+     * rejection. `busy` stayed true, no message was set, and the form sat
+     * on a disabled spinner forever: pressing the button appeared to do
+     * nothing at all, which is the one failure mode a login form must not
+     * have, because the user cannot tell it from a wrong password.
+     */
+    try {
+      const { error: failure } = await signIn.email({ email, password });
 
-    if (failure) {
-      setError(authErrorMessage(failure));
+      if (failure) {
+        setError(authErrorMessage(failure));
+        setBusy(false);
+        return;
+      }
+
+      // Replace, not push: the login page should not sit in history behind
+      // the page the user just reached.
+      router.replace(next);
+      router.refresh();
+
+      /*
+       * `busy` deliberately stays true here: the navigation is under way
+       * and re-enabling the button would invite a second submit. If the
+       * destination fails to render, that page reports it — this form is
+       * no longer the thing that is stuck.
+       */
+    } catch (cause) {
+      setError(
+        cause instanceof Error && cause.message
+          ? `Could not reach the server: ${cause.message}`
+          : "Could not reach the server. Check your connection and try again.",
+      );
       setBusy(false);
-      return;
     }
-
-    // Replace, not push: the login page should not sit in history behind the
-    // page the user just reached.
-    router.replace(next);
-    router.refresh();
   }
 
   return (

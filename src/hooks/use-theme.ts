@@ -34,7 +34,7 @@ function getSnapshot(): Theme {
 
 /** Must match the default applied by `themeInitScript`. */
 function getServerSnapshot(): Theme {
-  return "dark";
+  return "light";
 }
 
 export function setTheme(next: Theme) {
@@ -61,16 +61,25 @@ export function useTheme() {
 /**
  * Inlined in <head> so the stored theme is on <html> before first paint.
  * Without it the page flashes the default theme on every reload.
+ *
+ * Light is the default for a first visit. Dark is still a theme, still
+ * toggleable, and still remembered once chosen — it is just no longer
+ * what someone gets before they have said anything.
+ *
+ * Note this reads the stored choice only, not `prefers-color-scheme`.
+ * Someone whose OS is dark still lands on light here; honouring the OS
+ * would hand them back the thing we are moving away from.
  */
 export const themeInitScript = `
 (function () {
   try {
     var stored = localStorage.getItem("${STORAGE_KEY}");
-    var theme = stored === "light" || stored === "dark" ? stored : "dark";
+    var theme = stored === "light" || stored === "dark" ? stored : "light";
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.style.colorScheme = theme;
   } catch (e) {
-    document.documentElement.classList.add("dark");
+    document.documentElement.classList.remove("dark");
+    document.documentElement.style.colorScheme = "light";
   }
 })();
 `;

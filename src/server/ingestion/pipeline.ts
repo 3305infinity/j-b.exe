@@ -166,6 +166,15 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
 
   const perBoardLimit = limitPerBoard ?? sourceRecord?.maxItemsPerRun ?? 2000;
 
+  /*
+   * The size of this source's catalogue before the run touches it.
+   *
+   * Read here rather than at closing time: by then the run has created a
+   * reference for every listing it fetched, and counting those as part of
+   * the "before" picture halves every ratio computed from it.
+   */
+  const liveBefore = await store.countLiveRefs(sourceId);
+
   const seenExternalIds: string[] = [];
   const allNormalized: NormalizedJob[] = [];
 
@@ -366,13 +375,97 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
     totals.boardsSucceeded === totals.boardsAttempted &&
     isFullSourceSync;
 
-  if (completePicture) {
-    totals.itemsClosed = await store.closeMissing({
-      sourceId,
-      seenExternalIds,
-      now: now(),
-    });
-  } else if (totals.boardsAttempted > 0) {
+  /*
+   * A successful run that returned nothing is not evidence of nothing.
+   *
+   * The guards above ask "did every board succeed?" — and an API that has
+   * been renamed, deprecated or silently gated answers 200 with an empty
+   * array. Every board "succeeds", `completePicture` is true, and
+   * `seenExternalIds` is empty, so `closeMissing` retires the source's
+   * entire catalogue in one pass. That is the most damaging thing this
+   * pipeline can do and it needs an affirmative signal to do it, not the
+   * absence of an error.
+   *
+   * A source that has genuinely gone to zero stays open for one run and
+   * is caught by the EMPTY status below, which is the right way to find
+   * out: a human looks at it.
+   */
+  const sawNothing = seenExternalIds.length === 0;
+
+  if (completePicture && sawNothing) {
+    warnings.push(
+      "Skipped close-missing: every board succeeded but returned zero listings, " +
+        "which is more often a renamed or gated endpoint than a source with no jobs. " +
+        "Existing listings are left open for a human to judge.",
+    );
+  }
+
+  if (completePicture && !sawNothing) {
+    /*
+     * One more refusal, for the case every signal above calls healthy: a
+     * source that still returns listings but has changed its external id
+     * scheme. A migration, a new API version, an id that gained a prefix
+     * — every stored listing looks gone and an equal number of new ones
+     * appear, and closing on that empties the source and duplicates all
+     * of it in one run.
+     *
+     * ## Why a ratio alone is not the test
+     *
+     * The first version of this refused whenever more than half the
+     * listings were absent, and it fired on Jobicy in production: 56 of
+     * 74 absent, 23 created. Jobicy is a remote-jobs board whose postings
+     * genuinely turn over that fast, so the guard would have refused
+     * every run forever and let dead listings pile up — protecting the
+     * catalogue from an accuracy problem by giving it a different one.
+     *
+     * The signature of a renumbering is not "lots missing". It is **lots
+     * missing and about as many created**, because the same jobs came
+     * back wearing new identifiers. Genuine attrition looks different:
+     * things leave and few arrive. Requiring both halves separates them,
+     * and lets Jobicy retire its listings while still catching the case
+     * this exists for.
+     *
+     * Below `MIN_TO_JUDGE` the ratio is noise — a board with three
+     * listings can legitimately lose two — so small boards skip the test.
+     */
+    const MIN_TO_JUDGE = 20;
+    const MAX_SHARE = 0.5;
+    /** How much of the missing count must reappear as new rows to look like a renumbering. */
+    const REPLACEMENT_SHARE = 0.5;
+
+    // `liveBefore` was read before ingesting, so it is the catalogue this
+    // run is judging — not that plus everything the run has just created,
+    // which is what made a wholesale renumbering look like a 50% drop
+    // instead of a 100% one.
+    const live = liveBefore;
+    const missing = await store.countMissingRefs(sourceId, seenExternalIds);
+
+    const tooMany = live >= MIN_TO_JUDGE && missing > live * MAX_SHARE;
+    const looksRenumbered = totals.itemsCreated >= missing * REPLACEMENT_SHARE;
+
+    if (tooMany && looksRenumbered) {
+      const share = Math.round((missing / live) * 100);
+      warnings.push(
+        `Skipped close-missing: ${missing} of ${live} listings (${share}%) were absent ` +
+          `while ${totals.itemsCreated} new ones arrived. That pattern is a source ` +
+          `changing its identifiers, not its jobs. Nothing was closed.`,
+      );
+      await logger.warn("Refused a mass closure", {
+        sourceId,
+        live,
+        missing,
+        created: totals.itemsCreated,
+      });
+    } else {
+      totals.itemsClosed = await store.closeMissing({
+        sourceId,
+        seenExternalIds,
+        now: now(),
+      });
+    }
+  }
+
+  if (!completePicture && totals.boardsAttempted > 0) {
     const reason = !isFullSourceSync
       ? `only ${boards.length} of ${enabledBoards.length} boards were in scope`
       : "not every board succeeded";

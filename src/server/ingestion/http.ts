@@ -71,6 +71,10 @@ export interface HttpClientOptions {
   minIntervalMs?: number;
   maxRetries?: number;
   timeoutMs?: number;
+  /** Deadline for reading the body, applied after headers arrive. */
+  bodyTimeoutMs?: number;
+  /** Largest body to read. A job board page is nowhere near this. */
+  maxBodyBytes?: number;
   headers?: Record<string, string>;
   /** Injected in tests so retry logic can be exercised without real sleeps. */
   fetchImpl?: typeof fetch;
@@ -92,6 +96,8 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     minIntervalMs = 1000,
     maxRetries = 3,
     timeoutMs = 20_000,
+    bodyTimeoutMs = Number(process.env.INGESTION_BODY_TIMEOUT_MS ?? 60_000),
+    maxBodyBytes = Number(process.env.INGESTION_MAX_BODY_BYTES ?? 25 * 1024 * 1024),
     headers = {},
     fetchImpl = fetch,
     onRetry,
@@ -196,14 +202,67 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     throw lastError ?? new Error(`Request failed: ${url}`);
   }
 
+  /**
+   * Read a body under a deadline and a size cap.
+   *
+   * The timeout above stops applying the moment headers arrive: the
+   * `AbortController` is wired to the request, and `request()` clears its
+   * timer in `finally` before the caller ever touches `.json()`. So a
+   * server that answers `200 OK` promptly and then sends the body one
+   * byte at a time held a sync open indefinitely — which is what a
+   * twenty-hour "hang" on a healthy-looking source actually was. No
+   * amount of retry logic helps, because the request never fails.
+   *
+   * The cap is the second half of the same problem: a body with no end is
+   * a body with no size, and reading it to completion is how a worker
+   * runs out of memory instead.
+   */
+  async function readBody(response: Response, url: string): Promise<string> {
+    const reader = response.body?.getReader();
+    if (!reader) return "";
+
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+
+    const deadline = new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => {
+        void reader.cancel().catch(() => undefined);
+        reject(new Error(`Timed out reading the body of ${url}`));
+      }, bodyTimeoutMs);
+      // Unref so a pending timer cannot keep a finished process alive.
+      (timer as unknown as { unref?: () => void }).unref?.();
+    });
+
+    const pump = (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+
+        size += value.length;
+        if (size > maxBodyBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error(
+            `Response from ${url} exceeded ${maxBodyBytes} bytes`,
+          );
+        }
+        chunks.push(value);
+      }
+
+      return Buffer.concat(chunks).toString("utf8");
+    })();
+
+    return Promise.race([pump, deadline]);
+  }
+
   return {
     async getJson<T>(url: string, init?: RequestInit): Promise<T> {
       const response = await request(url, init);
-      return (await response.json()) as T;
+      return JSON.parse(await readBody(response, url)) as T;
     },
     async getText(url: string, init?: RequestInit): Promise<string> {
       const response = await request(url, init);
-      return response.text();
+      return readBody(response, url);
     },
   };
 }

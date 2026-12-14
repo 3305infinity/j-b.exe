@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   Radar,
   Settings,
+  Sparkles,
   TrendingUp,
   User,
   type LucideIcon,
@@ -35,6 +36,12 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Discover",
     icon: Compass,
     hint: "Search every opportunity",
+  },
+  {
+    href: "/my-opportunities",
+    label: "For you",
+    icon: Sparkles,
+    hint: "Matched, saved, applied — one list",
   },
   {
     href: "/saved",

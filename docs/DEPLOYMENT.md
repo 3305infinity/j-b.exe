@@ -79,6 +79,21 @@ worker open their own pool, so an unbounded pool in any one of them starves
 the rest with `EMAXCONNSESSION`. `DATABASE_POOL_MAX` defaults to 5, which
 leaves room for three processes.
 
+A brief shortage no longer reaches the user. The Prisma client retries twice,
+at roughly 250ms and 750ms, but only for failures that happened *before* a
+statement was sent — the pooler refusing a connection, or our own pool timing
+out trying to hand one over. A connection that dropped mid-statement is not
+replayed, because a lost `COMMIT` acknowledgement cannot be told apart from a
+successful one; nor is a transaction. See `src/server/db-retry.ts` and
+`npm run verify:db-retry`.
+
+Retries raise the ceiling, they do not move it: if the budget is genuinely
+exhausted for more than a second, requests still fail, and the fix is fewer
+processes or a bigger plan. The usual cause of a *stuck* budget is a process
+killed with `taskkill /F` or `kill -9`, which never sends a FIN, so the pooler
+keeps counting the slot until a keepalive expires. Stop workers with Ctrl-C or
+SIGTERM, which closes the pool on the way out.
+
 ## Workers run separately from the web process
 
 `npm run worker` starts ingestion, expiry, discovery, intelligence and

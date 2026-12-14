@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "verify": "tsx scripts/verify-filters.ts",
-    "verify:ingestion": "tsx scripts/verify-ingestion.ts",
+    "verify:ingestion": "tsx --conditions=react-server scripts/verify-ingestion.ts",
     "verify:all": "npm run verify && npm run verify:ingestion && npm run verify:intelligence",
     "ingest": "tsx --conditions=react-server scripts/ingest.ts",
     "worker": "tsx --conditions=react-server scripts/worker.ts",
@@ -31,7 +31,15 @@
     "verify:journey": "tsx scripts/verify-journey.ts",
     "verify:groq": "tsx --conditions=react-server scripts/verify-groq.ts",
     "boards": "tsx --conditions=react-server scripts/boards.ts",
-    "reconcile": "tsx --conditions=react-server scripts/reconcile.ts"
+    "reconcile": "tsx --conditions=react-server scripts/reconcile.ts",
+    "grant-admin": "tsx --conditions=react-server scripts/grant-admin.ts",
+    "verify:ssrf": "tsx --conditions=react-server scripts/verify-ssrf.ts",
+    "verify:safety": "tsx --conditions=react-server scripts/verify-ingestion-safety.ts",
+    "verify:db-interruption": "tsx --conditions=react-server scripts/verify-db-interruption.ts",
+    "coverage": "tsx --conditions=react-server scripts/coverage-report.ts",
+    "verify:notifications": "tsx --conditions=react-server scripts/verify-notifications.ts",
+    "verify:personalization": "tsx --conditions=react-server scripts/verify-personalization-e2e.ts",
+    "verify:db-retry": "tsx --conditions=react-server scripts/verify-db-retry.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
@@ -59,6 +67,7 @@
     "ioredis": "^6.1.1",
     "lucide-react": "^1.87.0",
     "next": "16.5.0",
+    "nodemailer": "^10.6.6",
     "pg": "^8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

@@ -107,9 +107,10 @@ export async function searchIds(
     FROM "Opportunity" o
     JOIN "Company" c ON c.id = o."companyId",
          websearch_to_tsquery('english', ${trimmed}) q
-    WHERE o."searchVector" @@ q
+    WHERE o."publication" = 'PUBLISHED'
+      AND (o."searchVector" @@ q
        OR c.name ILIKE ${like}
-       OR o.title ILIKE ${like}
+       OR o.title ILIKE ${like})
     ORDER BY rank DESC, o."postedAt" DESC NULLS LAST, o.id
     LIMIT ${SEARCH_ID_LIMIT}
   `;
