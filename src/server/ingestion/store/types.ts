@@ -245,13 +245,37 @@ export interface IngestionStore {
    * there, and nothing a discovery source found ever became a listing
    * without a human clicking. The id is what closes that loop.
    */
+  /**
+   * Record a lead, or refresh the one already filed for this careers URL.
+   *
+   * `previousEvidence` is what was on file *before* this call, so a caller
+   * can tell a genuinely new observation from the same sweep running
+   * again — which is how a rejected lead avoids being reconsidered every
+   * cycle without anything having changed.
+   */
   recordDiscoveredCompany(
     input: DiscoveredCompanyInput,
-  ): Promise<{ id: string; promotedAt: string | null }>;
+  ): Promise<{
+    id: string;
+    promotedAt: string | null;
+    previousEvidence: unknown;
+  }>;
   listDiscoveredCompanies(limit?: number): Promise<
     (DiscoveredCompanyInput & { id: string; promotedAt: string | null })[]
   >;
-  promoteDiscoveredCompany(id: string): Promise<SourceBoardRecord | null>;
+  /**
+   * Register a discovered lead as a real board.
+   *
+   * Guarded: throws `PromotionBlockedError` unless the lead is an exact
+   * match on an ATS with an approved access policy. `approvedBy` records
+   * a named human confirming an ambiguous match — it can settle the match
+   * grade, which is a question of fact a person can check, but never the
+   * access policy, which is not theirs to waive.
+   */
+  promoteDiscoveredCompany(
+    id: string,
+    options?: { approvedBy?: string },
+  ): Promise<SourceBoardRecord | null>;
 
   /* --- reads for the dashboard --- */
   countOpportunities(): Promise<{

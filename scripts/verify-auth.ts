@@ -230,10 +230,22 @@ async function main() {
     "the session cookie is SameSite=Lax",
     /SameSite=Lax/i.test(sessionCookie ?? ""),
   );
+  /*
+   * A dev server speaks http, so a Secure cookie would never come back
+   * and the browser would discard it if it did. The assertion therefore
+   * has to follow the build: require Secure in production, and require
+   * its *absence* in development rather than asserting a property the
+   * environment cannot have. Previously this asserted Secure
+   * unconditionally while printing "dev build — expected off" beside the
+   * failure, so it failed every local run for a reason it already knew.
+   */
+  const isDev = process.env.NODE_ENV !== "production";
   check(
-    "the session cookie is Secure in a production build",
-    /Secure/i.test(sessionCookie ?? ""),
-    process.env.NODE_ENV === "development" ? "dev build — expected off" : "",
+    isDev
+      ? "the session cookie is not Secure on an http dev server"
+      : "the session cookie is Secure in a production build",
+    isDev ? !/Secure/i.test(sessionCookie ?? "") : /Secure/i.test(sessionCookie ?? ""),
+    isDev ? "set Secure only when the app is served over https" : "",
   );
   check(
     "no password is echoed back anywhere in the response",

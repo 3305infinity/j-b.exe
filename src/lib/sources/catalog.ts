@@ -38,6 +38,35 @@ export interface SourceMeta {
     | "FELLOWSHIP"
     | "RESEARCH"
     | "PROGRAM";
+  /**
+   * Trust this source's own ids; do not merge its listings with each other.
+   *
+   * Deduplication is tuned for job boards, and all three of its heuristics
+   * misfire on a programme portal. The National Scholarship Portal was the
+   * case that proved it — twenty-six distinct government schemes became
+   * one listing:
+   *
+   *  - **Application URL.** Every NSP scheme is applied for through the
+   *    same page, so a shared URL identifies the portal, not the
+   *    opportunity.
+   *  - **Title.** `titleKey` strips parenthesised qualifiers and anything
+   *    after " - ", because on a job board those are noise like
+   *    "(Remote)". On a scheme name they are the whole distinction:
+   *    "AICTE - Pragati Scholarship Scheme ... (Technical Degree)" and
+   *    the Diploma variant both reduce to "aicte".
+   *  - **Canonical slug.** It truncates the title at 60 characters, and
+   *    these scheme names differ only after that.
+   *
+   * None of those is wrong for the boards they were written for, so the
+   * fix is not to weaken them globally — greenhouse alone relies on URL
+   * matching to merge 3,151 multi-location postings. Instead a portal
+   * declares that its own external ids are authoritative, and its
+   * listings are never matched against each other.
+   *
+   * They are still indexed by slug and title, so a *different* publisher
+   * carrying the same scheme can still merge into it.
+   */
+  selfIdentifying?: boolean;
   /** Which group this belongs to in the admin dashboard. */
   group: "ats" | "platform" | "discovery" | "restricted";
   /** Enabled by default when the registry is first seeded. */
@@ -45,6 +74,14 @@ export interface SourceMeta {
   defaultSyncIntervalMinutes: number;
   /** Minimum gap between HTTP calls for this source. */
   minRequestIntervalMs: number;
+  /**
+   * Per-board ceiling on items read in one run, when the registry is first
+   * seeded. Omitted for sources that should read a board in full; set only
+   * where an unattended run would otherwise reach further than a human has
+   * inspected. An operator can raise it afterwards — seeding never
+   * overwrites the stored value.
+   */
+  defaultMaxItemsPerRun?: number;
   /**
    * What is needed to make this source work. Null for sources that already
    * do. Rendered verbatim in the admin dashboard.
@@ -142,6 +179,42 @@ const ATS: SourceMeta[] = [
     complianceNote:
       "SmartRecruiters' Posting API is public and documented for job distribution.",
     docsUrl: "https://developers.smartrecruiters.com/reference/postings",
+  },
+  {
+    id: "careers",
+    defaultOpportunityType: "FULL_TIME",
+    label: "Employer careers sites",
+    /*
+     * Not an API. Each board here is one employer publishing its own
+     * vacancies in a form meant for machines to read — JSON-LD, a jobs
+     * sitemap, or a feed — which is what a syndication feed is, even
+     * when it is served as part of a marketing site.
+     */
+    kind: "SYNDICATION_FEED",
+    group: "ats",
+    /*
+     * Enabled, but inert until an employer board exists. Boards are
+     * created only by the careers discovery flow, and only for an
+     * employer with an approved access policy, so enabling the source
+     * widens nothing by itself.
+     */
+    enabledByDefault: true,
+    /*
+     * Slower than the ATS APIs. A company site is not built to be
+     * polled, and its vacancies change far less often than a job board's.
+     */
+    defaultSyncIntervalMinutes: 720,
+    minRequestIntervalMs: 3000,
+    /*
+     * An employer sitemap can list five figures of postings, and the
+     * scheduler runs unattended. Seeding the cap at the size of the
+     * reviewed pilot keeps an automatic run from reaching further than
+     * anyone has looked; raising it is a deliberate operator decision.
+     */
+    defaultMaxItemsPerRun: 15,
+    accessRequirement: null,
+    complianceNote:
+      "One board per employer, each separately approved in crawler/employer-policies.ts. Approval requires the employer to publish JobPosting JSON-LD, a jobs sitemap or a feed — publication intended for machines — plus a robots.txt that does not disallow those paths and no term of use prohibiting automated access. A permissive robots.txt alone is never treated as permission, and an unapproved employer cannot be fetched at all.",
   },
 ];
 
@@ -350,6 +423,74 @@ const PLATFORMS: SourceMeta[] = [
     docsUrl: "https://mlh.io/seasons",
   },
   {
+    id: "fssai",
+    label: "FSSAI Internship Scheme",
+    kind: "PUBLIC_API",
+    defaultOpportunityType: "INTERNSHIP",
+    group: "platform",
+    enabledByDefault: true,
+    /**
+     * Every six hours. The intake is a nine-day window that can be closed
+     * early, and this is the employer's own portal rather than a third
+     * party's, so checking it often is both cheap and the point.
+     */
+    defaultSyncIntervalMinutes: 360,
+    minRequestIntervalMs: 3000,
+    accessRequirement: null,
+    /**
+     * One listing per quarterly intake, all sharing the one application
+     * URL — so the URL step of deduplication has to stand down, exactly as
+     * it does for the National Scholarship Portal. Without this, the
+     * April intake would merge into the January one.
+     */
+    selfIdentifying: true,
+    complianceNote:
+      "Public JSON endpoint behind FSSAI's own internship portal, read unauthenticated as the portal itself does. No robots.txt on the host; fssai.gov.in's disallows only search paths. The application flow is CAPTCHA-protected and is not touched — only the public listing metadata is read.",
+    docsUrl: "https://sites.fssai.gov.in/internship/",
+  },
+  {
+    id: "hackclub",
+    label: "Hack Club Hackathons",
+    kind: "PUBLIC_API",
+    defaultOpportunityType: "HACKATHON",
+    group: "platform",
+    enabledByDefault: true,
+    /*
+     * Twice a day. The directory holds roughly 900 events but only about a
+     * dozen are ahead of today at any time, so there is little to gain
+     * from asking more often — and Hack Club is a non-profit.
+     */
+    defaultSyncIntervalMinutes: 720,
+    minRequestIntervalMs: 2000,
+    accessRequirement: null,
+    complianceNote:
+      "Documented public API, no key. Hack Club asks for attribution, which is structural here: the apply link is the organiser's own site and the directory is credited on each listing.",
+    docsUrl: "https://hackathons.hackclub.com/api",
+  },
+  {
+    id: "remoteok",
+    label: "Remote OK",
+    kind: "PUBLIC_API",
+    defaultOpportunityType: "FULL_TIME",
+    group: "platform",
+    enabledByDefault: true,
+    defaultSyncIntervalMinutes: 360,
+    minRequestIntervalMs: 2000,
+    accessRequirement: null,
+    /**
+     * Their terms are carried in the feed's own first element and are a
+     * condition of access, not a courtesy: "Please link back (with follow,
+     * and without nofollow!) to the URL on Remote OK and mention Remote OK
+     * as a source... If you do not we'll have to suspend API access."
+     *
+     * The follow requirement binds the UI as much as the connector — a
+     * template that adds `rel="nofollow"` to these links breaks the terms.
+     */
+    complianceNote:
+      "Public feed, no key. Terms require crediting Remote OK and linking back to the Remote OK URL with a followed link. Both are met: externalUrl is their listing and the source is shown on every listing. Links to Remote OK must not carry rel=nofollow.",
+    docsUrl: "https://remoteok.com/api",
+  },
+  {
     id: "devfolio",
     label: "Devfolio",
     kind: "PUBLIC_API",
@@ -399,6 +540,28 @@ const PLATFORMS: SourceMeta[] = [
     complianceNote:
       "Official documented API at codeforces.com/apiHelp, unauthenticated for public methods. robots.txt allows all general agents (User-agent: * → Allow: /) with Content-Signal search=yes, use=reference; the named Disallow entries are model-training crawlers, which this is not. Free to enter and open worldwide, including India.",
     docsUrl: "https://codeforces.com/apiHelp",
+  },
+  {
+    id: "nsp",
+    label: "National Scholarship Portal (Government of India)",
+    kind: "PUBLIC_API",
+    // The whole point of adding it: SCHOLARSHIP was at zero, and no
+    // employment board can structurally carry a government scheme.
+    defaultOpportunityType: "SCHOLARSHIP",
+    // Every scheme is applied for through the one portal page, so the
+    // application URL identifies NSP rather than the scholarship.
+    selfIdentifying: true,
+    group: "platform",
+    enabledByDefault: true,
+    // Scheme windows are published months ahead and change a few times a
+    // year. Twice a day is already generous for a government portal.
+    defaultSyncIntervalMinutes: 720,
+    // A public service for students, not a CDN. Deliberately slow.
+    minRequestIntervalMs: 5000,
+    accessRequirement: null,
+    complianceNote:
+      "Checked 2026-12-15: the host serves no robots.txt (404), so nothing is excluded by one. Its copyright policy forbids reproducing content without permission but expressly allows another website to refer to it \"if the source is appropriately acknowledged\" — so this records only published facts (scheme name, administering ministry, stated dates, NSP's own links), writes its own descriptions rather than copying NSP's prose, and credits NSP on every listing.",
+    docsUrl: "https://scholarships.gov.in/All-Scholarships",
   },
   {
     id: "internshala",

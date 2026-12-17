@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { salaryToBigInt, salaryToNumber } from "@/lib/salary";
 import { getPrisma } from "@/server/db";
 import { SKILLS } from "@/server/intelligence/taxonomy/skills";
 import type {
@@ -211,10 +212,10 @@ export class PrismaIntelligenceStore implements IntelligenceStore {
       compensationRaw: intel.compensation.rawText,
       currency: intel.compensation.currency,
       salaryPeriod: intel.compensation.period,
-      salaryMin: intel.compensation.min,
-      salaryMax: intel.compensation.max,
-      monthlyInrMin: intel.compensation.monthlyInrMin,
-      monthlyInrMax: intel.compensation.monthlyInrMax,
+      salaryMin: salaryToBigInt(intel.compensation.min),
+      salaryMax: salaryToBigInt(intel.compensation.max),
+      monthlyInrMin: salaryToBigInt(intel.compensation.monthlyInrMin),
+      monthlyInrMax: salaryToBigInt(intel.compensation.monthlyInrMax),
       conversionRate: intel.compensation.conversionRate,
       conversionRateDate: intel.compensation.conversionRateDate,
       isApproximate: intel.compensation.isApproximate,
@@ -227,46 +228,69 @@ export class PrismaIntelligenceStore implements IntelligenceStore {
       extractedAt: new Date(intel.extractedAt),
     };
 
-    const row = await this.db.jobIntelligence.upsert({
-      where: { opportunityId: intel.opportunityId },
-      create: { opportunityId: intel.opportunityId, ...scalars },
-      update: scalars,
-    });
-
-    // Evidence and skills are fully replaced: a re-extraction supersedes the
-    // previous one, and keeping stale evidence beside fresh values would make
-    // the audit trail lie.
-    await this.db.extractedField.deleteMany({
-      where: { jobIntelligenceId: row.id },
-    });
-    await this.db.jobSkill.deleteMany({
-      where: { jobIntelligenceId: row.id },
-    });
-
-    const evidenceRows = this.evidenceRowsFor(intel, row.id);
-    if (evidenceRows.length > 0) {
-      await this.db.extractedField.createMany({ data: evidenceRows });
-    }
-
     const allSkills = [
       ...intel.requiredSkills,
       ...intel.preferredSkills,
       ...intel.inferredSkills,
     ];
 
-    if (allSkills.length > 0) {
-      // Skip skills absent from the Skill table rather than failing the save.
-      const known = new Set(
-        (
-          await this.db.skill.findMany({
-            where: { id: { in: allSkills.map((s) => s.skillId) } },
-            select: { id: true },
-          })
-        ).map((s) => s.id),
-      );
+    // Read outside the transaction: the taxonomy is static, and holding a
+    // transaction open across it would lengthen the window for no reason.
+    const knownSkillIds =
+      allSkills.length > 0
+        ? new Set(
+            (
+              await this.db.skill.findMany({
+                where: { id: { in: allSkills.map((s) => s.skillId) } },
+                select: { id: true },
+              })
+            ).map((s) => s.id),
+          )
+        : new Set<string>();
 
+    /*
+     * Replacing evidence is delete-then-insert, which is only safe if no
+     * other extraction of the same listing can interleave between the two
+     * halves. It could, and it did: 1,235 saves failed on
+     * `ExtractedField_jobIntelligenceId_fieldKey_key` because two workers
+     * both deleted, then both inserted, and the second insert collided
+     * with the first one's fresh rows.
+     *
+     * The whole replacement now runs in one transaction that begins by
+     * taking a row lock on the JobIntelligence row. Concurrent saves for
+     * the same listing serialise on that lock instead of racing; saves for
+     * different listings are unaffected. It stays short — no network calls
+     * and no model inference inside it.
+     */
+    await this.db.$transaction(async (tx) => {
+      const row = await tx.jobIntelligence.upsert({
+        where: { opportunityId: intel.opportunityId },
+        create: { opportunityId: intel.opportunityId, ...scalars },
+        update: scalars,
+      });
+
+      // The lock. Serialises any other save for this same listing.
+      await tx.$queryRaw`SELECT id FROM "JobIntelligence" WHERE id = ${row.id} FOR UPDATE`;
+
+      // Evidence and skills are fully replaced: a re-extraction supersedes
+      // the previous one, and keeping stale evidence beside fresh values
+      // would make the audit trail lie.
+      await tx.extractedField.deleteMany({
+        where: { jobIntelligenceId: row.id },
+      });
+      await tx.jobSkill.deleteMany({
+        where: { jobIntelligenceId: row.id },
+      });
+
+      const evidenceRows = this.evidenceRowsFor(intel, row.id);
+      if (evidenceRows.length > 0) {
+        await tx.extractedField.createMany({ data: evidenceRows });
+      }
+
+      // Skills absent from the Skill table are skipped rather than
+      // failing the save.
       const data = allSkills
-        .filter((s) => known.has(s.skillId))
+        .filter((s) => knownSkillIds.has(s.skillId))
         .map((s) => ({
           jobIntelligenceId: row.id,
           skillId: s.skillId,
@@ -278,9 +302,9 @@ export class PrismaIntelligenceStore implements IntelligenceStore {
         }));
 
       if (data.length > 0) {
-        await this.db.jobSkill.createMany({ data, skipDuplicates: true });
+        await tx.jobSkill.createMany({ data, skipDuplicates: true });
       }
-    }
+    });
   }
 
   private evidenceRowsFor(intel: JobIntelligence, jobIntelligenceId: string) {
@@ -330,10 +354,11 @@ export class PrismaIntelligenceStore implements IntelligenceStore {
     compensationRaw: string | null;
     currency: string | null;
     salaryPeriod: string | null;
-    salaryMin: number | null;
-    salaryMax: number | null;
-    monthlyInrMin: number | null;
-    monthlyInrMax: number | null;
+    // BIGINT columns. Converted at this boundary; see @/lib/salary.
+    salaryMin: bigint | null;
+    salaryMax: bigint | null;
+    monthlyInrMin: bigint | null;
+    monthlyInrMax: bigint | null;
     conversionRate: number | null;
     conversionRateDate: string | null;
     isApproximate: boolean;
@@ -426,10 +451,10 @@ export class PrismaIntelligenceStore implements IntelligenceStore {
         rawText: row.compensationRaw,
         currency: row.currency,
         period: row.salaryPeriod as JobIntelligence["compensation"]["period"],
-        min: row.salaryMin,
-        max: row.salaryMax,
-        monthlyInrMin: row.monthlyInrMin,
-        monthlyInrMax: row.monthlyInrMax,
+        min: salaryToNumber(row.salaryMin),
+        max: salaryToNumber(row.salaryMax),
+        monthlyInrMin: salaryToNumber(row.monthlyInrMin),
+        monthlyInrMax: salaryToNumber(row.monthlyInrMax),
         conversionRate: row.conversionRate,
         conversionRateDate: row.conversionRateDate,
         isApproximate: row.isApproximate,

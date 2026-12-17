@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { salaryToNumber } from "@/lib/salary";
 import { getPrisma } from "@/server/db";
 import { PrismaIntelligenceStore } from "@/server/intelligence/store/prisma-store";
 import type {
@@ -385,8 +386,9 @@ export class PrismaCatalogRepository implements CatalogRepository {
       country: row.country,
       mode: row.mode,
 
-      salaryMin: row.salaryMin,
-      salaryMax: row.salaryMax,
+      // BIGINT columns; the catalog shape and every consumer use number.
+      salaryMin: salaryToNumber(row.salaryMin),
+      salaryMax: salaryToNumber(row.salaryMax),
       salaryCurrency: row.salaryCurrency,
       salaryPeriod: row.salaryPeriod,
       salaryRaw: row.salaryRaw,

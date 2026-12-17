@@ -409,8 +409,12 @@ model Opportunity {
   mode     WorkMode @default(UNKNOWN)
 
   /// NEVER inferred. Null unless the source stated a figure and a period.
-  salaryMin      Int?
-  salaryMax      Int?
+  /// BigInt because the figure is stored in the source's own currency, and
+  /// a salary quoted in a low-denomination currency (IDR, VND, COP) passes
+  /// int4 at ordinary pay levels. Converted to a JS number at the store
+  /// boundary, which is exact far beyond any real salary.
+  salaryMin      BigInt?
+  salaryMax      BigInt?
   salaryCurrency String?
   salaryPeriod   String?
   /// Exactly as the source wrote it.
@@ -1006,10 +1010,13 @@ model JobIntelligence {
   compensationRaw    String?
   currency           String?
   salaryPeriod       String?
-  salaryMin          Int?
-  salaryMax          Int?
-  monthlyInrMin      Int?
-  monthlyInrMax      Int?
+  /// BigInt for the same reason as Opportunity.salaryMin: these hold the
+  /// source's own figures, and the INR conversion multiplies them by an FX
+  /// rate, so the converted column needs more headroom than the input did.
+  salaryMin          BigInt?
+  salaryMax          BigInt?
+  monthlyInrMin      BigInt?
+  monthlyInrMax      BigInt?
   conversionRate     Float?
   conversionRateDate String?
   isApproximate      Boolean          @default(false)

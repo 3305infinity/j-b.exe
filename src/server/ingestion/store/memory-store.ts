@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 
 import { SOURCE_CATALOG } from "@/lib/sources/catalog";
+import {
+  promotionGuard,
+  PromotionBlockedError,
+} from "@/server/discovery/leads";
 import type { DedupeCandidate } from "@/server/ingestion/dedupe";
 import type { NormalizedJob } from "@/server/ingestion/normalize";
 import type {
@@ -55,7 +59,7 @@ export class MemoryIngestionStore implements IngestionStore {
         enabled: meta.enabledByDefault,
         syncIntervalMinutes: meta.defaultSyncIntervalMinutes,
         minRequestIntervalMs: meta.minRequestIntervalMs,
-        maxItemsPerRun: 2000,
+        maxItemsPerRun: meta.defaultMaxItemsPerRun ?? 2000,
         health: "UNKNOWN",
         consecutiveFailures: 0,
         accessRequirement: meta.accessRequirement,
@@ -134,6 +138,11 @@ export class MemoryIngestionStore implements IngestionStore {
         title: o.title,
         location: o.location,
         applicationUrl: o.applicationUrl,
+        // The postings already behind this listing, for the dedupe
+        // ladder's same-source rule.
+        refs: [...this.sourceRefs.values()]
+          .filter((r) => r.opportunityId === o.id)
+          .map((r) => ({ sourceId: r.sourceId, externalId: r.externalId })),
       }));
   }
 
@@ -415,20 +424,37 @@ export class MemoryIngestionStore implements IngestionStore {
 
   async recordDiscoveredCompany(
     input: DiscoveredCompanyInput,
-  ): Promise<{ id: string; promotedAt: string | null }> {
+  ): Promise<{
+    id: string;
+    promotedAt: string | null;
+    previousEvidence: unknown;
+  }> {
     const existing = [...this.discovered.values()].find(
       (d) => d.careersUrl === input.careersUrl,
     );
-    // Re-discovering a lead returns the one already on file, including
+    // Re-discovering a lead refreshes the one already on file, including
     // whether it has been promoted, so a second run does not create a
-    // duplicate board for the same careers URL.
+    // duplicate board for the same careers URL. The evidence it was last
+    // judged on is handed back so the caller can see what changed.
     if (existing) {
-      return { id: existing.id, promotedAt: existing.promotedAt };
+      const previousEvidence = existing.evidence ?? null;
+      this.discovered.set(existing.id, {
+        ...existing,
+        confidence: input.confidence,
+        detectedAts: input.detectedAts,
+        detectedBoardId: input.detectedBoardId,
+        evidence: input.evidence,
+      });
+      return {
+        id: existing.id,
+        promotedAt: existing.promotedAt,
+        previousEvidence,
+      };
     }
 
     const id = randomUUID();
     this.discovered.set(id, { ...input, id, promotedAt: null });
-    return { id, promotedAt: null };
+    return { id, promotedAt: null, previousEvidence: null };
   }
 
   async listDiscoveredCompanies(limit = 100) {
@@ -437,9 +463,24 @@ export class MemoryIngestionStore implements IngestionStore {
 
   async promoteDiscoveredCompany(
     id: string,
+    options: { approvedBy?: string } = {},
   ): Promise<SourceBoardRecord | null> {
     const lead = this.discovered.get(id);
     if (!lead || !lead.detectedAts || !lead.detectedBoardId) return null;
+
+    // Same guard as the Postgres store, so behaviour verified against
+    // this store holds there too.
+    const decision = promotionGuard(lead);
+    if (decision.action !== "promote") {
+      const overridable =
+        decision.blocker === "grade" || decision.blocker === "evidence";
+      if (!(overridable && options.approvedBy)) {
+        throw new PromotionBlockedError(
+          decision.blocker,
+          `Refusing to promote "${lead.name}": ${decision.why}`,
+        );
+      }
+    }
 
     const board = await this.addBoard({
       sourceId: lead.detectedAts,

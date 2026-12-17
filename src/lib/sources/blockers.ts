@@ -301,13 +301,21 @@ export const SOURCE_BLOCKERS: Record<string, SourceBlocker> = {
    * Not implemented — only the work is missing.
    * ------------------------------------------------------------------ */
 
+  /*
+   * The one source in this table where robots.txt and the contract
+   * disagree, which is why the contract was read before any code was
+   * written. Technically this is the easiest Indian fresher source to
+   * build; legally it is closed.
+   */
   freshersworld: {
-    status: "not-implemented",
+    status: "partnership-required",
     reason:
-      "Re-checked on the live robots.txt, and it is more permissive than the rest of this section: `Allow:/` with a long disallow list. The disallow list does however cover the obvious routes into listings — /jobsearch, /jobs/jobsearch/, /jobs/jobs/, /jobs/archives/ and /jobspreview/ are all excluded — so a connector would have to work from the published sitemap index at /sitemap-index.xml and individual allowed job pages.",
+      "The Terms of Use prohibit it in terms, regardless of what robots.txt allows. Section 'No Disruption' forbids users to \"introduce software or automated agents to the Services, or access the Service so as to ... strip or mine data from the Services\", and 'Ownership and Restrictions' forbids users to \"reproduce, modify, publish, transmit, distribute ... or create derivative works based on the Services or the Freshersworld Content\" — where the agreement defines Content as \"any work of authorship or information, including Jobs, Company Profiles\". Ingesting listings is named twice over. robots.txt is in fact permissive (`Allow:/`) and a sitemap index at /sitemap-index.xml publishes clean per-job URLs carrying stable numeric ids, so a connector would be straightforward to write — which is exactly why this entry matters. A crawl directive is not a licence, and the licence here says no.",
     implemented: false,
     nextAction:
-      "Read the sitemap index, confirm which job URL patterns fall outside the disallow list, and read the terms before writing anything. Permitted-looking robots.txt is not on its own enough.",
+      "Approach Freshersworld for a content or API agreement. Nothing should be built against the site until one exists, including from the sitemap.",
+    alternativeRoute:
+      "Indian fresher and internship hiring is reachable without them: resolve employers to their own careers pages and ATS boards, which is already how the Greenhouse, Lever, Recruitee, Ashby and SmartRecruiters connectors work. Employer names can be discovered from public listings without reproducing those listings — a company name is a fact, not protected content — and the opportunity is then ingested first-hand from the employer, which also gives a better application URL than an aggregator would.",
     checkedOn: "2026-12-15",
   },
 };

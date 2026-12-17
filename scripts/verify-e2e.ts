@@ -202,9 +202,26 @@ async function main() {
   /* ------------------------------------------------------------------ */
   heading("Confirm they enter the intelligence queue");
 
+  /*
+   * A Redis namespace of this run's own.
+   *
+   * The stage below enqueues one job and then asserts that *its* worker
+   * drained it — which only holds if nothing else is consuming the queue.
+   * In normal operation the persistent worker always is, so sharing the
+   * production prefix made this suite pass or fail on whether a worker
+   * happened to be running rather than on anything it set out to test.
+   * It was worse than flaky in the other direction too: `drain` below
+   * wiped whatever real extraction work was pending.
+   *
+   * Everything here is still real — a real Redis connection, a real
+   * BullMQ queue, a real worker. Only the key prefix is private to the
+   * run, which is what makes the result mean something.
+   */
+  const queuePrefix = `${process.env.QUEUE_PREFIX ?? "jbfinder"}:e2e`;
+
   const queue = new Queue("intelligence", {
     connection: redis,
-    prefix: process.env.QUEUE_PREFIX ?? "jbfinder",
+    prefix: queuePrefix,
   });
   await queue.drain(true);
 
@@ -225,6 +242,7 @@ async function main() {
   heading("Confirm a worker processes them");
 
   let processed = 0;
+  let failed = 0;
 
   const worker = new Worker(
     "intelligence",
@@ -238,18 +256,43 @@ async function main() {
         store: intelligenceStore,
         rulesOnly: job.data.rulesOnly,
       });
-      processed = result.extracted + result.skipped;
+      /*
+       * Every outcome, not just the happy ones. Summing extracted and
+       * skipped silently drops `failed`, which made a batch where half
+       * the extractions failed report as "the worker did not drain the
+       * queue" — pointing the reader at the queue when the problem was
+       * in extraction. Failures get their own assertion below.
+       */
+      processed = result.processed;
+      failed = result.failed;
       return result;
     },
     {
       connection: redis,
       concurrency: 1,
-      prefix: process.env.QUEUE_PREFIX ?? "jbfinder",
+      prefix: queuePrefix,
     },
   );
 
+  /*
+   * Budgeted per job rather than as a flat minute. Rules-only extraction
+   * is a couple of round trips per listing, so against a hosted database
+   * a hundred of them takes minutes, not seconds — the old flat 60s could
+   * not pass on a remote Postgres however healthy the pipeline was, and
+   * reported it as a worker fault.
+   */
+  const budgetMs = Math.max(60_000, needing.length * 3_000);
+
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("worker timed out after 60s")), 60_000);
+    const timer = setTimeout(
+      () =>
+        reject(
+          new Error(
+            `worker timed out after ${Math.round(budgetMs / 1000)}s (${processed}/${needing.length} processed)`,
+          ),
+        ),
+      budgetMs,
+    );
     worker.on("completed", () => {
       clearTimeout(timer);
       resolve();
@@ -267,6 +310,11 @@ async function main() {
     processed === needing.length,
     "worker drained the queue",
     `${processed}/${needing.length} job(s) processed`,
+  );
+  assert(
+    failed === 0,
+    "every listing extracted without error",
+    failed === 0 ? `${processed} job(s)` : `${failed} extraction(s) failed`,
   );
 
   /* ------------------------------------------------------------------ */

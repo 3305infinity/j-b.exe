@@ -235,16 +235,35 @@ async function main() {
 
   // Full-text search reaches into the description, not just the title. The
   // term below appears in one posting's body and nowhere in its title.
-  const deep = await me.get("/api/opportunities?q=salesforce&limit=5");
+  /*
+   * A page large enough to contain body matches.
+   *
+   * Title hits rank first, and the catalogue now holds ten roles with
+   * "Salesforce" in the title — enough to fill a page of five and make
+   * a working index look broken.
+   */
+  const deep = await me.get("/api/opportunities?q=salesforce&limit=50");
   const deepBody = deep.body as unknown as {
     items: { title: string }[];
     pagination: { total: number };
   };
+  /*
+   * Asserted over the whole page, not over the top hit.
+   *
+   * The original form required the *first* result to lack the term in
+   * its title, which held only while the catalogue happened to contain
+   * no Salesforce-titled role. Ten of them have since been ingested, and
+   * the test began failing on a property it was never about. What it
+   * means is that the index reaches the description, and one result
+   * matching on body alone proves that.
+   */
+  const bodyOnly = deepBody.items.filter(
+    (j) => !j.title.toLowerCase().includes("salesforce"),
+  );
   ok(
     "search matches words in the description, not just the title",
-    deepBody.pagination.total > 0 &&
-      !deepBody.items[0].title.toLowerCase().includes("salesforce"),
-    deepBody.items[0]?.title,
+    deepBody.pagination.total > 0 && bodyOnly.length > 0,
+    `${bodyOnly.length} of ${deepBody.items.length} hit(s) matched on the body alone`,
   );
 
   // The rule the whole filter layer is built around.

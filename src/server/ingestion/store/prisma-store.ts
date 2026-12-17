@@ -4,7 +4,11 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { SOURCE_CATALOG } from "@/lib/sources/catalog";
 import { getPrisma } from "@/server/db";
-import type { DedupeCandidate } from "@/server/ingestion/dedupe";
+import {
+  promotionGuard,
+  PromotionBlockedError,
+} from "@/server/discovery/leads";
+import { companySlugFor, type DedupeCandidate } from "@/server/ingestion/dedupe";
 import type { NormalizedJob } from "@/server/ingestion/normalize";
 import type {
   DiscoveredCompanyInput,
@@ -43,6 +47,9 @@ export class PrismaIngestionStore implements IngestionStore {
           enabled: meta.enabledByDefault,
           syncIntervalMinutes: meta.defaultSyncIntervalMinutes,
           minRequestIntervalMs: meta.minRequestIntervalMs,
+          ...(meta.defaultMaxItemsPerRun !== undefined && {
+            maxItemsPerRun: meta.defaultMaxItemsPerRun,
+          }),
           accessRequirement: meta.accessRequirement,
           complianceNote: meta.complianceNote,
         },
@@ -217,6 +224,10 @@ export class PrismaIngestionStore implements IngestionStore {
         location: true,
         applicationUrl: true,
         company: { select: { slug: true } },
+        // Which postings already stand behind this listing. The dedupe
+        // ladder needs them to tell one publisher's two same-named jobs
+        // from two publishers carrying one job.
+        sources: { select: { sourceId: true, externalId: true } },
       },
       // Bound the working set; dedup is scoped by company anyway.
       take: 5000,
@@ -229,6 +240,7 @@ export class PrismaIngestionStore implements IngestionStore {
       title: row.title,
       location: row.location,
       applicationUrl: row.applicationUrl,
+      refs: row.sources,
     }));
   }
 
@@ -736,7 +748,20 @@ export class PrismaIngestionStore implements IngestionStore {
 
   async recordDiscoveredCompany(
     input: DiscoveredCompanyInput,
-  ): Promise<{ id: string; promotedAt: string | null }> {
+  ): Promise<{
+    id: string;
+    promotedAt: string | null;
+    previousEvidence: unknown;
+  }> {
+    /*
+     * Read before writing, because an upsert returns the row as it is
+     * afterwards and the caller needs to know what it was before.
+     */
+    const prior = await this.db.discoveredCompany.findUnique({
+      where: { careersUrl: input.careersUrl },
+      select: { evidence: true },
+    });
+
     const row = await this.db.discoveredCompany.upsert({
       select: { id: true, promotedAt: true },
       where: { careersUrl: input.careersUrl },
@@ -756,12 +781,22 @@ export class PrismaIngestionStore implements IngestionStore {
         confidence: input.confidence,
         detectedAts: input.detectedAts,
         detectedBoardId: input.detectedBoardId,
+        /*
+         * Evidence is refreshed, not left as first filed. It carries the
+         * match grade, the authorization status and the live posting
+         * count — the three things promotion is decided on — so stale
+         * evidence would mean deciding on a stale observation.
+         */
+        evidence: (input.evidence ?? undefined) as
+          | Prisma.InputJsonValue
+          | undefined,
       },
     });
 
     return {
       id: row.id,
       promotedAt: row.promotedAt?.toISOString() ?? null,
+      previousEvidence: prior?.evidence ?? null,
     };
   }
 
@@ -786,9 +821,27 @@ export class PrismaIngestionStore implements IngestionStore {
 
   async promoteDiscoveredCompany(
     id: string,
+    options: { approvedBy?: string } = {},
   ): Promise<SourceBoardRecord | null> {
     const lead = await this.db.discoveredCompany.findUnique({ where: { id } });
     if (!lead?.detectedAts || !lead.detectedBoardId) return null;
+
+    /*
+     * The guard sits here rather than in the caller because this method
+     * is what actually registers a board. A check in the discovery script
+     * would be a check one new caller could forget.
+     */
+    const decision = promotionGuard(lead);
+    if (decision.action !== "promote") {
+      const overridable =
+        decision.blocker === "grade" || decision.blocker === "evidence";
+      if (!(overridable && options.approvedBy)) {
+        throw new PromotionBlockedError(
+          decision.blocker,
+          `Refusing to promote "${lead.name}": ${decision.why}`,
+        );
+      }
+    }
 
     const board = await this.addBoard({
       sourceId: lead.detectedAts,
@@ -799,7 +852,22 @@ export class PrismaIngestionStore implements IngestionStore {
 
     await this.db.discoveredCompany.update({
       where: { id },
-      data: { promotedAt: new Date() },
+      data: {
+        promotedAt: new Date(),
+        // A human override is part of the lead's provenance, so it is
+        // written down next to the evidence it overrode.
+        ...(options.approvedBy
+          ? {
+              evidence: {
+                ...(typeof lead.evidence === "object" && lead.evidence
+                  ? (lead.evidence as Record<string, unknown>)
+                  : {}),
+                approvedBy: options.approvedBy,
+                approvedAt: new Date().toISOString(),
+              } as Prisma.InputJsonValue,
+            }
+          : {}),
+      },
     });
 
     return board;
@@ -876,14 +944,23 @@ function toDate(value?: string | null): Date | null {
   return Number.isNaN(ms) ? null : new Date(ms);
 }
 
+/**
+ * A company's slug — the *same* one ingestion uses.
+ *
+ * There were two of these. Registering a board went through a plain
+ * slugify, while ingesting a listing went through `companySlugFor`,
+ * which strips legal suffixes. For any employer whose name carries one —
+ * Technologies, Labs, Private, Limited, Group — the two disagreed and
+ * the database grew two Company rows for one employer: the board linked
+ * to one, every listing to the other, and nothing joined them.
+ *
+ * HCL Technologies is where it surfaced: `hcl-technologies` with one
+ * board and no listings, beside `hcl` with fifteen listings and no board.
+ * Delegating settles it, and leaves exactly one definition of what makes
+ * two spellings the same company.
+ */
 function slugifyCompany(name: string): string {
-  return (
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 80) || "unknown"
-  );
+  return companySlugFor(name) || "unknown";
 }
 
 function markFor(name: string): string {

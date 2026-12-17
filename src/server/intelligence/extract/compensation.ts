@@ -3,6 +3,7 @@ import {
   detectCurrency,
 } from "@/server/intelligence/compensation/currency";
 import {
+  allMatches,
   evidenceFor,
   firstMatch,
   snippetAround,
@@ -59,6 +60,174 @@ export function detectPeriod(text: string): SalaryPeriod | null {
 }
 
 /**
+ * Words that mean this sentence is about pay.
+ *
+ * A number only becomes a salary if something says so. Either the figure
+ * carries its own currency marker, or the sentence uses one of these.
+ */
+const PAY_CONTEXT =
+  /\b(salar(?:y|ies)|compensation|stipend|ctc|package|remuneration|pay(?:check|ment|scale)?|wage|earn(?:ing)?s?|offer(?:ed)?\s+(?:is|at)|base\s+pay|ote|take[\s-]home|in[\s-]hand|lpa|emolument)\b/i;
+
+/**
+ * Words that mean this sentence is NOT about pay, however money-shaped
+ * the number looks.
+ *
+ * This is the guard that was missing. A job description is full of large
+ * figures that are not salaries — downloads, users, funding, revenue —
+ * and without this they were being read as compensation:
+ *
+ *   "Our SDKs are downloaded 26M+ times per month."
+ *       -> USD 26,000,000 per month
+ *   "annual revenue now exceeds $100M"
+ *       -> USD 100,000,000 per year
+ *
+ * Both were stored as real salaries. The first then multiplied out to
+ * ₹2,184,000,000 per month, which overflowed the old int4 column and
+ * threw away the whole extraction.
+ */
+const METRIC_CONTEXT = new RegExp(
+  "\\b(" +
+    [
+      /*
+       * Scale and audience. Deliberately excludes "employees", "people"
+       * and "teams": they are too common in perk and pay sentences alike
+       * ("a $500 setup if you're a remote employee") and headcount is
+       * never written with a currency, so nothing is lost by omitting
+       * them.
+       */
+      "downloads?", "downloaded", "users?", "customers?", "clients?",
+      "subscribers?", "members?", "installs?", "requests?", "queries",
+      "events?", "impressions?", "views?", "visits?", "transactions?",
+      // Company finances.
+      "revenue", "arr", "mrr", "gmv", "funding", "raised", "valuation",
+      "valued", "market\\s+cap", "turnover", "profit", "loss",
+      "investment", "portfolio", "aum", "assets\\s+under",
+      /*
+       * Named budgets only. A bare "budget" belongs to the benefit list —
+       * "a learning budget of €1,500 a year" is a perk, not a company
+       * metric — so the ones that really are company spend are listed.
+       */
+      "marketing\\s+budget", "project\\s+budget", "media\\s+budget",
+      "advertising\\s+budget", "ad\\s+spend", "procurement\\s+budget",
+      /*
+       * Sales quotas. A sales job description states the number the hire
+       * is expected to *bring in*, in the same currency and often the
+       * same shape as a salary — "a $3M+ quota", "€10M+ TCV in deals".
+       * Two such postings were still being read as pay after the first
+       * round of guards, which is why these are here.
+       */
+      "quotas?", "targets?", "bookings?", "deals?", "pipelines?", "tcv",
+      "acv", "contract\\s+value", "book\\s+of\\s+business", "sell(?:ing)?",
+      "sold", "closing", "sales\\s+(?:experience|record|target|quota)",
+      "cost\\s+savings", "p&l",
+    ].join("|") +
+    ")\\b",
+  "i",
+);
+
+/**
+ * The head noun of a sentence that is stating pay.
+ *
+ * Stronger evidence than `PAY_CONTEXT`: these words name the thing being
+ * quoted, rather than merely appearing nearby. That distinction is what
+ * lets a genuine salary mention a housing allowance without being
+ * mistaken for one.
+ */
+const PAY_HEAD =
+  /\b(salar(?:y|ies)|compensation|ctc|remuneration|emolument|base\s+pay|basic\s+pay|total\s+(?:comp(?:ensation)?|rewards?)|gross\s+pay|annual\s+pay|pay\s+(?:range|scale|band)|wage|ote|take[\s-]home|in[\s-]hand|lpa)\b/i;
+
+/**
+ * A sum attached to a perk rather than to pay.
+ *
+ * Employers list these in the same shape as a salary — a currency, an
+ * amount, often a cadence — so shape alone cannot tell them apart. What
+ * separates them is what the sentence is *about*:
+ *
+ *   "Remote Working Allowance — up to €1,250 every two years"
+ *       the subject is the allowance        -> a benefit
+ *   "The compensation is now €1168,50 per month including housing allowance"
+ *       the subject is the compensation     -> pay
+ *
+ * So the word "allowance" cannot be excluded on its own; it has to be
+ * read together with what it belongs to. `PAY_HEAD` wins whenever both
+ * appear, which is exactly the second case.
+ */
+const BENEFIT_CONTEXT = new RegExp(
+  [
+    // A perk named by subject, then the money word that belongs to it.
+    "\\b(?:home[\\s-]?office|work[\\s-]from[\\s-]home|remote[\\s-]working|equipment|hardware|laptop|desk|wellness|well[\\s-]?being|fitness|gym|health|learning|education|training|development|conference|books?|internet|phone|mobile|travel|commut\\w*|relocation|meal|food|lunch|childcare|creche|co[\\s-]?working|office\\s+setup)\\b[\\s\\w,-]{0,25}\\b(?:allowance|budget|stipend|benefit|reimbursement|credit|perk|fund|setup|subsidy)\\b",
+    // The money word, then what it is for.
+    "\\b(?:allowance|budget|stipend|credit|voucher|subsidy)\\b[\\s\\w,-]{0,30}\\b(?:to\\s+set\\s+up|to\\s+buy|for\\s+your|towards|to\\s+spend\\s+on)\\b",
+    /*
+     * A cadence no salary uses. Pay is quoted per hour, day, week, month
+     * or year — never "every two years", and a one-off sum is by
+     * definition not a rate.
+     */
+    "\\bevery\\s+(?:two|three|four|five|\\d+)\\s+years?\\b",
+    "\\b(?:one[\\s-]?time|once[\\s-]off|signing\\s+bonus|joining\\s+bonus|referral\\s+bonus)\\b",
+    "\\breimburs\\w+\\b",
+  ].join("|"),
+  "i",
+);
+
+/** What a money-bearing sentence is actually about. */
+export type MoneySubject = "pay" | "benefit" | "metric" | "unknown";
+
+/**
+ * Decide what a sentence containing a sum of money is talking about.
+ *
+ * Ordered by how decisive the evidence is, strongest first. A metric is
+ * never pay however it is phrased; an explicit pay head beats everything
+ * below it; a perk beats a bare currency symbol, because the symbol only
+ * says "money", not "your money".
+ */
+export function classifyMoneySentence(
+  window: string,
+  hasLocalCurrency: boolean,
+): MoneySubject {
+  if (METRIC_CONTEXT.test(window)) return "metric";
+  if (PAY_HEAD.test(window)) return "pay";
+  if (BENEFIT_CONTEXT.test(window)) return "benefit";
+  if (hasLocalCurrency || PAY_CONTEXT.test(window)) return "pay";
+  return "unknown";
+}
+
+function looksLikePay(window: string, hasLocalCurrency: boolean): boolean {
+  return classifyMoneySentence(window, hasLocalCurrency) === "pay";
+}
+
+/**
+ * A currency from elsewhere in the document — but only from a sentence
+ * that is itself about pay.
+ *
+ * Falling back to "any currency symbol anywhere" is how "Salary: 50,000
+ * per month" acquired USD from a "$250M in funding" paragraph three
+ * sections above it. The amount was right and the currency was invented,
+ * which is worse than having no currency at all: a wrong currency is
+ * silently normalised into rupees and then filtered on.
+ *
+ * So a currency is only borrowed from a sentence that would itself have
+ * been accepted as a pay statement. If there is no such sentence, the
+ * currency stays null, the INR conversion stays null, and the figure is
+ * excluded from salary filters rather than being wrong in them.
+ */
+function currencyFromPaySentences(haystack: string): string | null {
+  const sites = [
+    ...allMatches(haystack, /[$₹€£]\s?[0-9][0-9,.]*/g),
+    ...allMatches(haystack, /\b(?:USD|INR|EUR|GBP|Rs\.?)\s?[0-9][0-9,.]*/gi),
+  ].sort((a, b) => a.index - b.index);
+
+  for (const site of sites) {
+    const window = snippetAround(haystack, site.index, site[0].length);
+    if (classifyMoneySentence(window, true) === "pay") {
+      const currency = detectCurrency(window);
+      if (currency) return currency;
+    }
+  }
+  return null;
+}
+
+/**
  * Parses number tokens, honouring Indian magnitude words.
  *
  * "12 LPA" is 1,200,000 per year; "50k" is 50,000; "1.5 crore" is 15,000,000.
@@ -70,7 +239,25 @@ function parseAmounts(text: string): number[] {
 
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null) {
-    const base = Number(match[1].replace(/,/g, ""));
+    const token = match[1];
+
+    /*
+     * A comma is a thousands separator here, except when it is a European
+     * decimal point. "€1168,50 per month" was being read as €116,850 —
+     * a hundredfold overstatement of a real wage.
+     *
+     * The two are distinguishable: grouping separators are always
+     * followed by a further group, so a comma with exactly two digits and
+     * nothing after it is a decimal comma. Indian lakh grouping also uses
+     * two-digit groups ("1,50,000"), but never as the final one, so it is
+     * unaffected.
+     */
+    const europeanDecimal = /,\d{2}$/.test(token) && !/,\d{3}/.test(token);
+    const normalised = europeanDecimal
+      ? token.replace(/\./g, "").replace(",", ".")
+      : token.replace(/,/g, "");
+
+    const base = Number(normalised);
     if (!Number.isFinite(base) || base === 0) continue;
 
     const unit = (match[2] ?? "").toLowerCase().trim();
@@ -237,30 +424,57 @@ export function extractCompensation(options: {
   }
 
   /* --- 3. A figure with a period. --------------------------------------- */
-  const period = detectPeriod(haystack);
+  /*
+   * Every place a pay period is written, not just the first.
+   *
+   * Taking only the first meant one unrelated "per month" — a download
+   * count, a perk cadence — consumed the single attempt and the real
+   * "₹50,000 per month" further down was never examined. Each occurrence
+   * is now tried in document order and the first that is actually about
+   * pay wins.
+   */
+  const periodSites = PERIOD_PATTERNS.flatMap(([p, pattern]) =>
+    allMatches(haystack, pattern).map((m) => ({
+      period: p,
+      index: m.index,
+      length: m[0].length,
+    })),
+  ).sort((a, b) => a.index - b.index);
 
-  if (period) {
-    // Read amounts from the sentence the period word sits in, so a stray
-    // number elsewhere in the description cannot become the salary.
-    const periodMatch = PERIOD_PATTERNS.find(([p]) => p === period)!;
-    const located = firstMatch(haystack, periodMatch[1]);
-
+  for (const site of periodSites) {
     // The line or sentence the period sits in — not a raw character window,
     // which would drag in neighbouring paragraphs and make `rawText` a blob
     // rather than the employer's actual wording.
-    const window = located
-      ? snippetAround(haystack, located.index, located.match[0].length)
-      : haystack;
-    const windowStart = located?.index ?? 0;
+    const window = snippetAround(haystack, site.index, site.length);
+    const windowStart = site.index;
+    const period = site.period;
 
     const amounts = parseAmounts(window).filter((a) =>
       plausibleAmount(a, period),
     );
+    if (amounts.length === 0) continue;
 
-    if (amounts.length > 0) {
-      const currency = detectCurrency(window) ?? detectCurrency(haystack);
-      const min = Math.min(...amounts);
-      const max = Math.max(...amounts);
+    /*
+     * A currency found in this sentence is evidence about this number. A
+     * currency found three paragraphs away is not — that fallback is what
+     * attributed "USD" to "26M+ times per month", because the same
+     * description happened to mention a "USD$500 home office budget". So
+     * the document-wide lookup is only consulted once the sentence has
+     * already established that it is talking about pay.
+     */
+    const localCurrency = detectCurrency(window);
+
+    if (looksLikePay(window, localCurrency !== null)) {
+      const currency = localCurrency ?? currencyFromPaySentences(haystack);
+      /*
+       * Rounded to whole currency units, because the column is an
+       * integer one. A stated figure can be fractional — "€1168,50 per
+       * month", "$1,500.50" — and the employer's exact wording is kept
+       * verbatim in rawText, so nothing is lost by storing the
+       * comparable figure as a whole number.
+       */
+      const min = Math.round(Math.min(...amounts));
+      const max = Math.round(Math.max(...amounts));
 
       const lower = convertToMonthlyInr(min, currency, period);
       const upper = convertToMonthlyInr(max, currency, period);
@@ -283,7 +497,7 @@ export function extractCompensation(options: {
           value: window.trim(),
           text: haystack,
           index: windowStart,
-          matchLength: located?.match[0].length ?? 0,
+          matchLength: site.length,
           confidence: currency ? 0.78 : 0.6,
           method: "pattern",
           note: currency
@@ -312,11 +526,22 @@ export function extractCompensation(options: {
    * stipend filtering: an unnormalisable figure is not a match.
    */
   {
-    const currencyHit =
-      firstMatch(haystack, /[$₹€£]\s?[0-9][0-9,.]*/) ??
-      firstMatch(haystack, /\b(?:USD|INR|EUR|GBP|Rs\.?)\s?[0-9][0-9,.]*/i);
+    /*
+     * Every currency-marked figure, not just the first.
+     *
+     * Taking the first meant a "$500 home office budget" mentioned above
+     * the actual pay line won, and the real "€90K – €160K" below it was
+     * never looked at. Each candidate is tested in turn and the first one
+     * that is actually about pay is used.
+     */
+    const currencyHits = [
+      ...allMatches(haystack, /[$₹€£]\s?[0-9][0-9,.]*/g),
+      ...allMatches(haystack, /\b(?:USD|INR|EUR|GBP|Rs\.?)\s?[0-9][0-9,.]*/gi),
+    ]
+      .map((match) => ({ match, index: match.index }))
+      .sort((a, b) => a.index - b.index);
 
-    if (currencyHit) {
+    for (const currencyHit of currencyHits) {
       const window = snippetAround(
         haystack,
         currencyHit.index,
@@ -327,10 +552,13 @@ export function extractCompensation(options: {
       // the loosest of the five and keeps out version numbers and counts.
       const amounts = parseAmounts(window).filter((a) => a >= 1_000);
 
-      if (amounts.length > 0) {
-        const currency = detectCurrency(window) ?? detectCurrency(haystack);
-        const min = Math.min(...amounts);
-        const max = Math.max(...amounts);
+      // The figure carries a currency by construction here, so the only
+      // question left is whether the sentence is a metric rather than pay.
+      if (amounts.length > 0 && looksLikePay(window, true)) {
+        const currency = detectCurrency(window) ?? currencyFromPaySentences(haystack);
+        // Whole currency units; see the note at the other site.
+        const min = Math.round(Math.min(...amounts));
+        const max = Math.round(Math.max(...amounts));
 
         return {
           compensation: {

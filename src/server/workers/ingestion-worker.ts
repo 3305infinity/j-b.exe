@@ -2,6 +2,7 @@ import "server-only";
 
 import { Worker, type Job } from "bullmq";
 
+import { PromotionBlockedError } from "@/server/discovery/leads";
 import { createHttpClient } from "@/server/ingestion/http";
 import { createSafeHttpClient } from "@/server/net/safe-http-client";
 import { runExpiry, runSync } from "@/server/ingestion/pipeline";
@@ -163,17 +164,31 @@ const MAX_PROMOTIONS_PER_RUN = 25;
  * alone — `recordDiscoveredCompany` upserts on the careers URL, so a
  * rediscovered company comes back with its original `promotedAt` and does
  * not get a second board.
+ *
+ * A lead the store's guard refuses is left pending, not treated as a
+ * failure: "this match is not proven enough to register" is a normal
+ * outcome of discovery, and failing the whole run over it would mean one
+ * ambiguous company discarded every other lead found alongside it.
  */
 async function promoteLead(
   store: Awaited<ReturnType<typeof createStore>>,
   ref: { id: string; promotedAt: string | null },
   promotedSoFar: number,
+  warnings: string[],
 ): Promise<boolean> {
   if (ref.promotedAt !== null) return false;
   if (promotedSoFar >= MAX_PROMOTIONS_PER_RUN) return false;
 
-  const board = await store.promoteDiscoveredCompany(ref.id);
-  return board !== null;
+  try {
+    const board = await store.promoteDiscoveredCompany(ref.id);
+    return board !== null;
+  } catch (error) {
+    if (error instanceof PromotionBlockedError) {
+      warnings.push(`Lead held for review (${error.blocker}): ${error.message}`);
+      return false;
+    }
+    throw error;
+  }
 }
 
 export function startDiscoveryWorker(): Worker | null {
@@ -218,7 +233,7 @@ export function startDiscoveryWorker(): Worker | null {
             evidence: lead.evidence,
           });
           recorded++;
-          if (await promoteLead(store, ref, promoted)) promoted++;
+          if (await promoteLead(store, ref, promoted, warnings)) promoted++;
         }
 
         return { found: leads.length, recorded, promoted, warnings };
@@ -253,7 +268,7 @@ export function startDiscoveryWorker(): Worker | null {
           evidence: lead.evidence,
         });
         recorded++;
-        if (await promoteLead(store, ref, promoted)) promoted++;
+        if (await promoteLead(store, ref, promoted, warnings)) promoted++;
       }
 
       return { found: leads.length, recorded, promoted, warnings };

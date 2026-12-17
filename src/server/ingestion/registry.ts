@@ -5,6 +5,7 @@ import { devfolioConnector } from "@/server/ingestion/connectors/devfolio";
 import { devpostConnector } from "@/server/ingestion/connectors/devpost";
 import { mlhConnector } from "@/server/ingestion/connectors/mlh";
 import { arbeitnowConnector } from "@/server/ingestion/connectors/arbeitnow";
+import { careersConnector } from "@/server/ingestion/connectors/careers";
 import { hnHiringConnector } from "@/server/ingestion/connectors/hnhiring";
 import { jobicyConnector } from "@/server/ingestion/connectors/jobicy";
 import { kaggleConnector } from "@/server/ingestion/connectors/kaggle";
@@ -12,6 +13,10 @@ import { remotiveConnector } from "@/server/ingestion/connectors/remotive";
 import { topcoderConnector } from "@/server/ingestion/connectors/topcoder";
 import { greenhouseConnector } from "@/server/ingestion/connectors/greenhouse";
 import { leverConnector } from "@/server/ingestion/connectors/lever";
+import { fssaiConnector } from "@/server/ingestion/connectors/fssai";
+import { hackClubConnector } from "@/server/ingestion/connectors/hackclub";
+import { nspConnector } from "@/server/ingestion/connectors/nsp";
+import { remoteOkConnector } from "@/server/ingestion/connectors/remoteok";
 import { placeholderConnectors } from "@/server/ingestion/connectors/placeholder";
 import { recruiteeConnector } from "@/server/ingestion/connectors/recruitee";
 import { smartRecruitersConnector } from "@/server/ingestion/connectors/smartrecruiters";
@@ -47,8 +52,18 @@ const IMPLEMENTED: JobConnector[] = [
   // token, so it stays `configuration-required` rather than live until
   // KAGGLE_USERNAME and KAGGLE_KEY are set.
   kaggleConnector,
+  // Government of India scholarship schemes. SCHOLARSHIP was at zero and
+  // no employment board can structurally carry one.
+  nspConnector,
+  // FSSAI's own quarterly internship intake. This is the employer
+  // publishing its vacancy, not an aggregator carrying it second-hand.
+  fssaiConnector,
+  // Student hackathons from an independent directory — it reaches
+  // small student-run events that MLH does not list.
+  hackClubConnector,
   // Remote-first jobs, which the company-by-company ATS boards reach only
   // by accident.
+  remoteOkConnector,
   remotiveConnector,
   jobicyConnector,
   arbeitnowConnector,
@@ -58,6 +73,10 @@ const IMPLEMENTED: JobConnector[] = [
   workableConnector,
   recruiteeConnector,
   smartRecruitersConnector,
+  // Employers who run hiring on their own site rather than an ATS. One
+  // board per company, each with its own approved access policy — the
+  // 21 of 28 companies the Gate 3 ATS prober could not resolve.
+  careersConnector,
   serpApiDiscoveryConnector,
   redditDiscoveryConnector,
 ];

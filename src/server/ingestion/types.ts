@@ -92,6 +92,27 @@ export interface ConnectorResult {
 }
 
 /**
+ * The slice of the store a connector's `prepare` may read.
+ *
+ * Narrow on purpose. A connector that could reach the whole store would
+ * be able to write listings directly, and the single path through
+ * normalisation, deduplication and lifecycle is the thing that keeps
+ * every source behaving identically.
+ */
+export interface ConnectorStore {
+  listDiscoveredCompanies(limit?: number): Promise<
+    {
+      name: string;
+      careersUrl: string;
+      detectedAts?: string;
+      detectedBoardId?: string;
+      evidence?: unknown;
+      promotedAt: string | null;
+    }[]
+  >;
+}
+
+/**
  * The contract every source implements.
  *
  * A connector fetches and shapes, and does nothing else. Classification,
@@ -103,6 +124,21 @@ export interface JobConnector {
 
   /** Reject a malformed board identifier before it reaches the network. */
   validateBoard(boardIdentifier: string): { ok: boolean; reason?: string };
+
+  /**
+   * Restore state the connector needs that does not live in its code.
+   *
+   * Run once per sync, before any board is fetched. Only one source uses
+   * it: an employer careers board is fetchable only while its individual
+   * access approval is loaded, and approvals are rebuilt from the
+   * discovery leads that justified them rather than cached. Without this
+   * hook a restarted worker would hold boards whose every fetch is
+   * denied, and the denial would look like a broken board rather than a
+   * dropped approval.
+   *
+   * Failing here must not be silent: `runSync` lets it abort the run.
+   */
+  prepare?(store: ConnectorStore): Promise<void>;
 
   /**
    * Fetch one board's listings.

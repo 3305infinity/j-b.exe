@@ -116,12 +116,16 @@ const DESCRIPTION_V2 = DESCRIPTION_V1.replace(
   "Minimum CGPA of 8.5",
 ).replace("2027 batch", "2028 batch");
 
-const TEST_EXTERNAL_IDS = ["9001", "9002", "MULTI1"];
+const TEST_EXTERNAL_IDS = ["9001", "9002", "MULTI1", "SUFFIX1"];
 const TEST_COMPANY_SLUGS = [
   "integration-test-org",
   // Earlier slugs, so a rerun after a rename still starts clean.
   "integration",
   "integration-co",
+  // The legal-suffix fixture, under both the right slug and the wrong
+  // one the old code would have produced.
+  "suffixfix",
+  "suffixfix-technologies-private-limited",
 ];
 
 /**
@@ -209,6 +213,55 @@ async function main() {
     where: { company: { slug: "integration-test-org" } },
   });
   check("rows exist in PostgreSQL", persisted === 2, String(persisted));
+
+  /*
+   * One employer, one Company row — whichever path reaches it first.
+   *
+   * Registering a board and ingesting a listing used to normalise the
+   * company name differently: the board path kept legal suffixes, the
+   * ingestion path stripped them. Any employer called "… Technologies"
+   * or "… Private Limited" therefore became two rows, the board on one
+   * and every listing on the other, with nothing joining them. HCL
+   * Technologies is where it was found, during the first careers crawl.
+   */
+  const suffixBoard = await ingestionStore.addBoard({
+    sourceId: "greenhouse",
+    boardIdentifier: "inttest-suffix",
+    companyName: "SuffixFix Technologies Private Limited",
+    enabled: true,
+  });
+
+  await runSync({
+    sourceId: "greenhouse",
+    store: ingestionStore,
+    boardIdentifiers: ["inttest-suffix"],
+    fetchImpl: greenhouseFeed([
+      {
+        id: "SUFFIX1" as unknown as number,
+        title: "Suffix Platform Engineer",
+        location: "Pune",
+        content: "<p>Work on platform services.</p>",
+      },
+    ]),
+  });
+
+  const suffixCompanies = await prisma.company.findMany({
+    where: { name: "SuffixFix Technologies Private Limited" },
+    select: { id: true, slug: true, _count: { select: { opportunities: true, boards: true } } },
+  });
+  check(
+    "an employer with a legal suffix gets exactly one company row",
+    suffixCompanies.length === 1,
+    suffixCompanies.map((c) => c.slug).join(", ") || "none",
+  );
+  check(
+    "and its board and its listings hang off that same row",
+    suffixCompanies[0]?._count.boards === 1 &&
+      suffixCompanies[0]?._count.opportunities === 1,
+    JSON.stringify(suffixCompanies[0]?._count),
+  );
+
+  await prisma.sourceBoard.deleteMany({ where: { id: suffixBoard.id } });
 
   const refs = await prisma.opportunitySource.count({
     where: { sourceId: "greenhouse", externalId: { in: ["9001", "9002"] } },
@@ -792,8 +845,23 @@ async function main() {
 
   check("multi-location role ingests as one job", multiSync.itemsCreated === 1, String(multiSync.itemsCreated));
 
+  /*
+   * Scoped to the row this test just created, not to its title. The
+   * catalogue holds five listings called "Lead Data Engineer" from real
+   * boards, so matching on title alone returned whichever one Postgres
+   * happened to hand back — the assertion passed or failed on row order
+   * rather than on behaviour.
+   */
   const multiJob = await prisma.opportunity.findFirst({
-    where: { title: "Lead Data Engineer" },
+    where: {
+      title: "Lead Data Engineer",
+      sources: {
+        some: {
+          sourceId: "workable",
+          externalUrl: "https://apply.workable.com/j/MULTI1",
+        },
+      },
+    },
     select: { location: true },
   });
   check(

@@ -124,6 +124,26 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
     });
   }
 
+  /*
+   * Let the connector restore anything it needs that is not in its code,
+   * before a single board is read. Only the careers connector uses this,
+   * to rebuild employer access approvals from the leads that justified
+   * them. A failure here fails the run rather than producing a source
+   * whose every board is quietly denied.
+   */
+  if (connector.prepare) {
+    try {
+      await connector.prepare(store);
+    } catch (error) {
+      const message = describeError(error);
+      await logger.error("Connector preparation failed", { sourceId, error: message });
+      return finish({
+        status: "FAILED",
+        error: `${sourceId} could not be prepared: ${message}`,
+      });
+    }
+  }
+
   const enabledBoards = (await store.listBoards(sourceId)).filter(
     (b) => b.enabled,
   );
@@ -154,6 +174,25 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
     );
     return finish({ status: "UNCONFIGURED" });
   }
+
+  /*
+   * Portals apply for everything through one page, so the URL step of
+   * deduplication has to stand down for them. See
+   * `SourceMeta.selfIdentifying`: without this, the National
+   * Scholarship Portal's twenty-six distinct government schemes all
+   * matched each other on the apply page they share and collapsed into a
+   * single listing — one scholarship where there should have been 26.
+   */
+  const dedupeOptions = {
+    selfIdentifying: connector.meta.selfIdentifying === true,
+    /*
+     * Lets the title steps distinguish "another publisher carrying this
+     * job" from "this publisher's other job of the same name". Without
+     * it, HCL Technologies' four separate "Hunter" requisitions became
+     * one listing on the first careers crawl.
+     */
+    sourceId,
+  };
 
   const http = createHttpClient({
     minIntervalMs:
@@ -279,7 +318,7 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
           sourceId,
           job.externalId,
         );
-        const match = findDuplicate(job, index, existingId ?? undefined);
+        const match = findDuplicate(job, index, existingId ?? undefined, dedupeOptions);
 
         const result = await store.upsertJob({
           job,
@@ -353,7 +392,7 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
         });
       }
 
-      indexJob(index, job, result.opportunityId);
+      indexJob(index, job, result.opportunityId, dedupeOptions);
     }
   }
 
