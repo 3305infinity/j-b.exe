@@ -232,9 +232,9 @@ const PLATFORMS: SourceMeta[] = [
     defaultSyncIntervalMinutes: 720,
     minRequestIntervalMs: 3000,
     accessRequirement:
-      "No public listings API. Needs a partner/API agreement with Unstop. Their site is behind bot protection and their terms prohibit automated collection, so there is no compliant scraping path.",
+      "A data agreement with Unstop, or an edge rule that lets an identified client through. Their robots.txt advertises `Allow: /api/public/*`, but the opportunity-search endpoint under that path answers HTTP 403 from CloudFront — so the permission and the access disagree, and the access is what decides.",
     complianceNote:
-      "Not implemented. Contact Unstop for an official data partnership before enabling.",
+      "Not implemented. Re-checked 2026-12-17: /api/public/opportunity/search-result returns 403 for both opportunity=jobs and opportunity=internships, and https://unstop.com/ is 403 too, while https://unstop.com/jobs serves 200. That page is a client-rendered shell carrying no listing data — no JSON-LD, no __NEXT_DATA__ — so the only route to the data is the endpoint they refuse. Finding a client string that gets past the block would be defeating an access control, not using a public API.",
   },
   {
     id: "hiringcafe",
@@ -304,8 +304,9 @@ const PLATFORMS: SourceMeta[] = [
     defaultSyncIntervalMinutes: 720,
     minRequestIntervalMs: 3000,
     accessRequirement:
-      "HackerEarth's public API covers assessments and compilations, not a challenge/job listing feed. Needs a partner agreement for event data.",
-    complianceNote: "Not implemented.",
+      "Express written permission from HackerEarth. Nothing technical is in the way, which is what makes this one worth asking for: their terms are the whole blocker.",
+    complianceNote:
+      "Not implemented. Re-checked 2026-12-17: robots.txt is `Allow: /` with disallows that do not touch the challenge pages, and /chrome-extension/events/ returns 200 JSON with live hackathons — title, URL, status, start and end timestamps. The terms are readable and decide it: \"Except as expressly permitted by HackerEarth, You agree that the Services are to be accessed only for You or your company's own internal business purposes and not for resale or unauthorized distribution to any third party.\" Republishing their listings in a public catalogue is distribution to third parties.",
   },
   {
     id: "hackerrank",
@@ -316,8 +317,9 @@ const PLATFORMS: SourceMeta[] = [
     defaultSyncIntervalMinutes: 720,
     minRequestIntervalMs: 3000,
     accessRequirement:
-      "HackerRank's APIs are for Work/Screen customers and are authenticated per-account. No public contest or job feed.",
-    complianceNote: "Not implemented.",
+      "Nothing to obtain for jobs — HackerRank does not run a public job board. For contests, a change to their robots.txt or a published feed.",
+    complianceNote:
+      "Not implemented, and the two halves fail for different reasons. Re-checked 2026-12-17: robots.txt disallows /contests/ and /rest/, allowing only the bare /contests index, which is a 204 KB client-rendered shell whose single contest link points into the disallowed prefix. Jobs do not exist to integrate: their sitemap index resolves to 247 marketing, blog and FAQ pages with no listings of any kind, and the \"hiring\" URLs are product pages for their assessment software.",
   },
   {
     id: "acciojob",
@@ -671,6 +673,80 @@ const PLATFORMS: SourceMeta[] = [
     accessRequirement:
       "Naukri offers commercial data products via Info Edge. Requires a paid licence; the public site is bot-protected and its terms prohibit scraping.",
     complianceNote: "Not implemented. Licensed feed only.",
+  },
+
+  /* ------------------------------------------------------------------ *
+   * Curated lists published as JSON in public GitHub repositories.
+   *
+   * A repository is not an API, but these three publish the exact file
+   * their own README renders from, which is a feed by any other name:
+   * one request, no key, no pagination. What separates them is not
+   * technical — it is whether their authors permit the use.
+   * ------------------------------------------------------------------ */
+
+  {
+    id: "simplifyinternships",
+    label: "Summer 2027 Internships (GitHub)",
+    kind: "SYNDICATION_FEED",
+    defaultOpportunityType: "INTERNSHIP",
+    group: "platform",
+    /*
+     * Off until an operator turns it on. The list is read-ready, but
+     * enabling it adds several thousand listings that are overwhelmingly
+     * US-based, and that is a catalogue decision rather than a technical
+     * one. Nothing about the connector changes when it is flipped.
+     */
+    enabledByDefault: false,
+    /** The maintainers update daily; Simplify's own scrape runs hourly. */
+    defaultSyncIntervalMinutes: 360,
+    minRequestIntervalMs: 2000,
+    /*
+     * One request returns the whole list, so there is no per-item cost to
+     * reading all of it — and close-missing can only judge a listing
+     * absent when the run saw the complete picture. The cap is headroom
+     * over the current open count, not a sample.
+     */
+    defaultMaxItemsPerRun: 8000,
+    accessRequirement: null,
+    complianceNote:
+      "Public repository with no LICENSE file and no stated restriction on reuse; the README's own words are \"Use this repo to share and keep track of Summer 2027 tech internships\". Read as a single raw.githubusercontent.com request for the JSON the project publishes, at the documented path — no scraping of the rendered page and no GitHub API token. Each listing credits the list and links to the employer's own posting, which is the only apply route stored.",
+    docsUrl: "https://github.com/SimplifyJobs/Summer2027-Internships",
+  },
+  {
+    id: "simplifynewgrad",
+    label: "New Grad Positions (GitHub)",
+    kind: "SYNDICATION_FEED",
+    defaultOpportunityType: "FULL_TIME",
+    group: "platform",
+    enabledByDefault: false,
+    defaultSyncIntervalMinutes: 360,
+    minRequestIntervalMs: 2000,
+    defaultMaxItemsPerRun: 6000,
+    accessRequirement: null,
+    complianceNote:
+      "Public repository with no LICENSE file and no stated restriction on reuse. Read as a single raw.githubusercontent.com request for the JSON the project publishes, at the documented path. Each listing credits the list and links to the employer's own posting, which is the only apply route stored.",
+    docsUrl: "https://github.com/SimplifyJobs/New-Grad-Positions",
+  },
+  {
+    id: "internshiptracker",
+    label: "Internship Tracker (GitHub)",
+    kind: "PLACEHOLDER",
+    group: "platform",
+    enabledByDefault: false,
+    defaultSyncIntervalMinutes: 720,
+    minRequestIntervalMs: 3000,
+    /*
+     * The most India-relevant of the three by a distance — 81 open
+     * internships, almost all in Bengaluru, Hyderabad, Pune and Chennai —
+     * and the one that may not be read. Its LICENSE withholds permission
+     * in terms that name the data specifically, so a public repository
+     * here is publication, not a licence.
+     */
+    accessRequirement:
+      "Written permission from the copyright holder. The repository's LICENSE grants no right to use its data: \"No license is granted to copy, modify, distribute, host, or use the source code, data or any part of this project, in whole or in part, without prior written permission from the copyright holder.\"",
+    complianceNote:
+      "Not implemented, by choice rather than for want of a parser. The listings are reachable without their file: the repository states that every listing links to the company's own career page, and its own records name the ATS behind each one, so the same opportunities are available from the employers' boards the ATS connectors already read.",
+    docsUrl: "https://github.com/Sarthzk/internship-tracker",
   },
 ];
 

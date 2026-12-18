@@ -75,8 +75,29 @@ export function ApplyAction({
           href={applicationUrl}
           target="_blank"
           rel="noopener noreferrer"
-          // Local UI state only. Nothing is written here.
+          /*
+           * Records a click-through, and nothing stronger.
+           *
+           * The comment this replaces said "nothing is written here", and
+           * the reasoning behind it still holds completely: opening an
+           * employer's form is not applying, so this must never create or
+           * advance a tracker row. Only the reader's answer to the prompt
+           * below does that.
+           *
+           * What is written is one click-through row, which is counted and
+           * displayed separately from confirmed applications and is never
+           * labelled as one. It is fire-and-forget with `keepalive`, so the
+           * request survives the tab losing focus to the new window and a
+           * failure cannot delay or block the navigation.
+           */
           onClick={() => {
+            void fetch(`/api/opportunities/${jobId}/apply-click`, {
+              method: "POST",
+              keepalive: true,
+            }).catch(() => {
+              // Never surfaced. The reader is on their way to an employer.
+            });
+
             if (isSignedIn && !alreadyApplied) setAsking(true);
           }}
         >

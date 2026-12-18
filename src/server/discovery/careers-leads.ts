@@ -187,6 +187,103 @@ export function careersLeadFrom(
   };
 }
 
+/**
+ * An ATS board a company links to from its own careers page.
+ *
+ * This is the strongest ownership evidence the discovery pipeline can
+ * get, and until now it was being thrown away. The slug prober works by
+ * guessing tokens from a company's name and seeing which answer, so its
+ * exact grade rests on the name matching — which is why "tiger" resolving
+ * on Ashby has to go to a human. Here the company has published the link
+ * itself, on a domain already confirmed as theirs. Nothing is inferred:
+ * Razorpay's careers page says Razorpay's board is
+ * greenhouse/razorpaysoftwareprivatelimited, and no amount of name
+ * guessing would have found that token.
+ *
+ * The board is still probed before a lead is built, because a published
+ * link proves association, not that the board answers or carries
+ * anything. `evaluateLead` then applies the usual rules — an empty board
+ * is still rejected, and an unapproved ATS is still held.
+ */
+export async function atsLeadFromCareersPage(input: {
+  companyName: string;
+  /** The careers page the link was found on. */
+  careersPageUrl: string;
+  /** The confirmed domain the careers page sits on. */
+  domain: string;
+  hint: { sourceId: string; boardId: string };
+  probe: (
+    sourceId: string,
+    boardId: string,
+  ) => Promise<{ ok: boolean; jobCount?: number; reason?: string }>;
+}): Promise<LeadRecord | null> {
+  const { companyName, careersPageUrl, domain, hint } = input;
+
+  const result = await input.probe(hint.sourceId, hint.boardId);
+  if (!result.ok) return null;
+
+  const boardUrl = atsBoardUrl(hint.sourceId, hint.boardId);
+  const policy = policyFor(hint.sourceId);
+  const auth = policy
+    ? checkAuthorization(hint.sourceId, boardUrl, "public-api")
+    : null;
+
+  const evidence: LeadEvidence = {
+    /*
+     * Exact, and on firmer ground than a name match: the association was
+     * published by the employer rather than guessed by us.
+     */
+    grade: "exact",
+    method: "careers-page-link",
+    probe: `${companyName} links to ${hint.sourceId}/${hint.boardId} from its own careers page at ${careersPageUrl}; the board answered with ${result.jobCount ?? 0} live posting(s).`,
+    jobCount: result.jobCount ?? 0,
+    boardUrl,
+    authorization: policy?.status ?? "NO_POLICY",
+    authorizationDetail: policy
+      ? (auth?.ok
+          ? `Approved: ${policy.evidence}`
+          : (auth?.message ?? "Authorization check failed."))
+      : `No access policy exists for ${hint.sourceId}.`,
+    checkedAt: new Date().toISOString(),
+  };
+
+  return {
+    name: companyName,
+    domain,
+    /*
+     * The board URL, not the careers page: `careersUrl` is the lead
+     * model's unique key, and keying on the board keeps one lead per
+     * board rather than one per page that happens to link to it.
+     */
+    careersUrl: boardUrl,
+    detectedAts: hint.sourceId,
+    detectedBoardId: hint.boardId,
+    confidence: 0.95,
+    discoveredVia: "careers-page-link",
+    evidence,
+  };
+}
+
+/** Public board URL for an ATS, mirroring `leads.ts`'s own mapping. */
+function atsBoardUrl(sourceId: string, boardId: string): string {
+  switch (sourceId) {
+    case "greenhouse":
+      return `https://boards.greenhouse.io/${boardId}`;
+    case "lever":
+      return `https://jobs.lever.co/${boardId}`;
+    case "ashby":
+      return `https://jobs.ashbyhq.com/${boardId}`;
+    case "smartrecruiters":
+      return `https://jobs.smartrecruiters.com/${boardId}`;
+    case "workable":
+      return `https://apply.workable.com/${boardId}`;
+    case "recruitee":
+      return `https://${boardId}.recruitee.com`;
+    default:
+      return `https://${boardId}`;
+  }
+}
+
 export interface ApprovalLoad {
   loaded: string[];
   /** Promoted boards whose approval could not be restored, and why. */

@@ -14,6 +14,14 @@ import { getPrisma } from "@/server/db";
  * against a signed token Better Auth issued, and every user-owned row is
  * keyed to `User.id`.
  *
+ * `server/visitor.ts` later reintroduced a signed anonymous id, and the
+ * distinction between the two is worth stating plainly, because collapsing
+ * it is how the old scheme became a problem in the first place. A visitor id
+ * identifies a *browser* for aggregate counting — views and community votes
+ * — and authorises nothing. It is never accepted in place of a session, no
+ * handler consults it to decide what a request may do, and no user-owned row
+ * is keyed to it. Everything in the paragraph below still holds.
+ *
  * The rule the whole app depends on: **route handlers derive the user id
  * from the session, never from the request body or a path parameter.** A
  * client that sends someone else's id gains nothing, because nothing reads

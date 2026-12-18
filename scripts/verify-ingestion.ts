@@ -598,6 +598,112 @@ async function runConnectorTest() {
     `created=${multiRun.itemsCreated} updated=${multiRun.itemsUpdated}`,
   );
 
+  /*
+   * The configured cap is a ceiling, not a default.
+   *
+   * A queue job carries its own per-board limit in its payload, so a job
+   * enqueued before an operator lowered the cap — or a retry of one after
+   * a worker restart — would otherwise run at the number it was created
+   * with. These checks pin the clamp at the one place every invocation
+   * passes through, and pin the warning too: a cap that silently applies
+   * looks identical to a caller whose number was honoured.
+   */
+  section("Execution-time cap on items per board");
+
+  const capFetch = stubFetch([
+    {
+      match: "boards-api.greenhouse.io",
+      body: {
+        jobs: Array.from({ length: 6 }, (_, i) => ({
+          id: 9000 + i,
+          title: `Capped Engineer ${i + 1}`,
+          absolute_url: `https://boards.greenhouse.io/capco/jobs/${9000 + i}`,
+          updated_at: "2026-12-01T00:00:00Z",
+          location: { name: "Bengaluru, India" },
+          content: "<p>A role.</p>",
+        })),
+      },
+    },
+  ]);
+
+  const capStore = new MemoryIngestionStore();
+  await capStore.addBoard({
+    sourceId: "greenhouse",
+    boardIdentifier: "capco",
+    enabled: true,
+  });
+  await capStore.updateSourceHealth("greenhouse", { maxItemsPerRun: 2 });
+
+  const overRun = await runSync({
+    sourceId: "greenhouse",
+    store: capStore,
+    now,
+    fetchImpl: capFetch,
+    // Three times the configured ceiling, as a stale queue job would carry.
+    limitPerBoard: 6,
+  });
+
+  check(
+    "a caller asking for more than the configured cap reads only the cap",
+    overRun.itemsFetched === 2 && overRun.itemsCreated === 2,
+    `fetched=${overRun.itemsFetched} created=${overRun.itemsCreated} (cap 2, requested 6, board had 6)`,
+  );
+  check(
+    "the run says the cap was applied rather than clamping silently",
+    overRun.warnings.some(
+      (w) => w.includes("Requested 6") && w.includes("configured for 2"),
+    ),
+    overRun.warnings.join(" | ") || "(no warnings)",
+  );
+
+  const underStore = new MemoryIngestionStore();
+  await underStore.addBoard({
+    sourceId: "greenhouse",
+    boardIdentifier: "capco",
+    enabled: true,
+  });
+  await underStore.updateSourceHealth("greenhouse", { maxItemsPerRun: 5 });
+
+  const underRun = await runSync({
+    sourceId: "greenhouse",
+    store: underStore,
+    now,
+    fetchImpl: capFetch,
+    limitPerBoard: 3,
+  });
+
+  check(
+    "a caller asking for less than the cap still gets the smaller number",
+    underRun.itemsFetched === 3,
+    `fetched=${underRun.itemsFetched} (cap 5, requested 3)`,
+  );
+  check(
+    "no clamp warning when the caller stayed within the cap",
+    !underRun.warnings.some((w) => w.includes("configured for")),
+    underRun.warnings.join(" | ") || "(no warnings)",
+  );
+
+  const defaultStore = new MemoryIngestionStore();
+  await defaultStore.addBoard({
+    sourceId: "greenhouse",
+    boardIdentifier: "capco",
+    enabled: true,
+  });
+  await defaultStore.updateSourceHealth("greenhouse", { maxItemsPerRun: 4 });
+
+  const defaultRun = await runSync({
+    sourceId: "greenhouse",
+    store: defaultStore,
+    now,
+    fetchImpl: capFetch,
+  });
+
+  check(
+    "a caller naming no limit still gets the configured cap",
+    defaultRun.itemsFetched === 4,
+    `fetched=${defaultRun.itemsFetched} (cap 4, no limit requested)`,
+  );
+
   // Recruitee: drafts must not be ingested.
   const recruiteeFetch = stubFetch([
     {

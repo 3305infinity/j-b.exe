@@ -183,6 +183,31 @@ const SHORT_CODES = new Set(
 );
 
 /**
+ * US state codes, which collide with country codes far more than is
+ * comfortable: CA, IN, DE, ID, IL, CO, MA, AR, LA, MD, MT, NE, PA and
+ * more are each both a state and a country.
+ *
+ * The collision is not theoretical. Before this set existed, every
+ * "San Francisco, CA" in the catalogue was filed under Canada — 241 of
+ * them — "Chicago, IL" was Israel, and "Denver, CO" was Colombia. A feed
+ * of US listings written "City, ST" is the single most common location
+ * format there is, so the country pass could not be allowed to read the
+ * trailing token as a country and stop.
+ */
+const US_STATE_CODES = new Set([
+  "al", "ak", "az", "ar", "ca", "co", "ct", "de", "fl", "ga", "hi", "ia",
+  "id", "il", "in", "ks", "ky", "la", "ma", "md", "me", "mi", "mn", "mo",
+  "ms", "mt", "nc", "nd", "ne", "nh", "nj", "nm", "nv", "ny", "oh", "ok",
+  "or", "pa", "ri", "sc", "sd", "tn", "tx", "ut", "va", "vt", "wa", "wi",
+  "wv", "wy", "dc",
+]);
+
+/** A token that could equally be a country code or a US state code. */
+function isAmbiguousCode(segment: string): boolean {
+  return segment.length === 2 && US_STATE_CODES.has(segment);
+}
+
+/**
  * Cities whose country is unambiguous.
  *
  * India first and in depth, since that is the market this serves. Names
@@ -316,19 +341,60 @@ export function resolveCountry(
   }
 
   const segments = text.split(/[,/|•·–—]+/).map((s) => s.trim()).filter(Boolean);
+  // The same split on the untouched string, so the original casing of each
+  // segment is still available further down.
+  const rawSegments = location
+    .split(/[,/|•·–—]+/)
+    .map((s) => s.replace(/[().]/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
 
-  // A country name anywhere in the string, last segment first — feeds write
-  // "City, Region, Country" far more often than the reverse.
-  for (const segment of [...segments].reverse()) {
+  /*
+   * A country name anywhere in the string, last segment first — feeds write
+   * "City, Region, Country" far more often than the reverse.
+   *
+   * A match on a two-letter token that is also a US state code is held
+   * back rather than returned. "San Francisco, CA" and "Vancouver, BC, ca"
+   * are both real, and the trailing token alone cannot tell them apart, so
+   * the city table below is given the first word on it.
+   */
+  let ambiguous: { country: string; index: number } | null = null;
+
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const segment = segments[i]!;
     const hit = matchCountryName(segment);
-    if (hit) return hit;
+    if (!hit) continue;
+    if (isAmbiguousCode(segment)) {
+      ambiguous ??= { country: hit, index: i };
+      continue;
+    }
+    return hit;
   }
 
-  // Then an unambiguous city.
+  // Then an unambiguous city, which settles most of the collisions above:
+  // "San Francisco, CA" is California because San Francisco is a US city,
+  // and "bengaluru, in" is India for exactly the same reason.
   for (const segment of segments) {
     for (const [city, country] of CITY_COUNTRY) {
       if (segment === city || segment.startsWith(`${city} `)) return country;
     }
+  }
+
+  if (ambiguous) {
+    /*
+     * No known city, so the shape of the string decides.
+     *
+     * "City, ST" in exactly two segments is the US postal convention, and
+     * a country code does not appear there — written out, a non-US address
+     * puts the country third, after a region ("Vancouver, BC, ca"). Case
+     * is the tiebreak within that: these feeds write US state codes
+     * uppercase and country codes lowercase, consistently enough across
+     * every source in the catalogue to separate "Foster City, CA" from
+     * "telengana, in", and the city table overrides it either way.
+     */
+    const raw = rawSegments[ambiguous.index];
+    const upper = raw !== undefined && raw === raw.toUpperCase();
+    if (segments.length === 2 && upper) return "United States";
+    return ambiguous.country;
   }
 
   return null;

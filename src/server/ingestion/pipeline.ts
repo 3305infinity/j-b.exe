@@ -203,7 +203,36 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
     },
   });
 
-  const perBoardLimit = limitPerBoard ?? sourceRecord?.maxItemsPerRun ?? 2000;
+  /*
+   * The source's configured cap is a ceiling, not a default.
+   *
+   * It used to be only a fallback — `limitPerBoard ?? maxItemsPerRun` —
+   * which meant anything that supplied its own number got it, whatever
+   * the source was configured to allow. A queue job carries that number
+   * in its payload, so a job enqueued before an operator lowered the cap
+   * still ran at the old one when it was eventually picked up, and so did
+   * a retry of it after a worker restart. That is not a hypothetical: a
+   * careers board configured down to 15 pages was read 120 pages deep by
+   * a job that had been sitting in Redis since before the change.
+   *
+   * Clamping here rather than at the call sites is deliberate — this is
+   * the one place every invocation passes through, so a new caller cannot
+   * forget to do it.
+   */
+  const configuredCeiling = sourceRecord?.maxItemsPerRun ?? 2000;
+  const requestedLimit = limitPerBoard ?? configuredCeiling;
+  const perBoardLimit = Math.min(requestedLimit, configuredCeiling);
+
+  if (requestedLimit > configuredCeiling) {
+    warnings.push(
+      `Requested ${requestedLimit} item(s) per board but ${sourceId} is configured for ${configuredCeiling}; the configured cap applied.`,
+    );
+    await logger.warn("Clamped a per-board limit to the configured cap", {
+      sourceId,
+      requested: requestedLimit,
+      applied: perBoardLimit,
+    });
+  }
 
   /*
    * The size of this source's catalogue before the run touches it.

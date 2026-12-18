@@ -14,6 +14,10 @@ import { topcoderConnector } from "@/server/ingestion/connectors/topcoder";
 import { greenhouseConnector } from "@/server/ingestion/connectors/greenhouse";
 import { leverConnector } from "@/server/ingestion/connectors/lever";
 import { fssaiConnector } from "@/server/ingestion/connectors/fssai";
+import {
+  simplifyInternshipsConnector,
+  simplifyNewGradConnector,
+} from "@/server/ingestion/connectors/github-jobs";
 import { hackClubConnector } from "@/server/ingestion/connectors/hackclub";
 import { nspConnector } from "@/server/ingestion/connectors/nsp";
 import { remoteOkConnector } from "@/server/ingestion/connectors/remoteok";
@@ -65,6 +69,13 @@ const IMPLEMENTED: JobConnector[] = [
   // by accident.
   remoteOkConnector,
   remotiveConnector,
+  // Community-curated lists published as JSON in public repositories.
+  // They reach early-career roles at companies whose boards we do read,
+  // and many whose boards we do not — and because every entry links to
+  // the employer's own posting, the existing URL dedupe folds the
+  // overlap together instead of doubling it.
+  simplifyInternshipsConnector,
+  simplifyNewGradConnector,
   jobicyConnector,
   arbeitnowConnector,
   hnHiringConnector,

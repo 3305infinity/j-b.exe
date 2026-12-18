@@ -6,6 +6,8 @@ import { getPrisma } from "@/server/db";
 import { enforceRateLimit } from "@/server/net/rate-limit";
 import { requireUser } from "@/server/session";
 import { toDbStage, toUiStage } from "@/server/stages";
+import { syncConfirmedApplications } from "@/server/engagement/store";
+import { invalidateHighlights } from "@/server/highlights/sections";
 
 export const dynamic = "force-dynamic";
 
@@ -114,6 +116,14 @@ export async function POST(request: Request) {
       appliedAt: stage === "applied" ? new Date() : null,
     },
   });
+
+  /*
+   * Keep the public "N people applied" counter in step. Only a row whose
+   * `appliedAt` is set counts, so tracking something as merely Interested
+   * moves nothing — which is the distinction the counter exists to make.
+   */
+  await syncConfirmedApplications(opportunityId, db);
+  invalidateHighlights();
 
   return NextResponse.json({
     id: created.id,

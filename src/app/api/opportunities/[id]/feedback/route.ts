@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { getPrisma } from "@/server/db";
 import { enforceRateLimit } from "@/server/net/rate-limit";
 import { requireUser } from "@/server/session";
+import { syncConfirmedApplications } from "@/server/engagement/store";
+import { invalidateHighlights } from "@/server/highlights/sections";
 
 export const dynamic = "force-dynamic";
 
@@ -147,6 +149,15 @@ export async function POST(
           ...(existing?.appliedAt ? {} : { appliedAt: now }),
         },
       });
+
+      /*
+       * Move the public counter only when this is a new confirmation. A
+       * recount is used rather than an increment, so clicking "I applied"
+       * twice cannot add two — `appliedAt` is already set the second time
+       * and the recount simply returns the same number.
+       */
+      await syncConfirmedApplications(id, db);
+      invalidateHighlights();
       break;
     }
 

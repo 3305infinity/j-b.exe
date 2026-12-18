@@ -256,9 +256,22 @@ export function evaluateLead(lead: LeadRecord): PromotionDecision {
     };
   }
 
+  /*
+   * Say which kind of evidence earned the promotion, rather than
+   * asserting a name match for every lead. A board the employer linked to
+   * from its own careers page did not match on its name — Razorpay's is
+   * "razorpaysoftwareprivatelimited", which no name-derived token would
+   * ever produce — and recording that as a name match would misstate the
+   * provenance of the strongest evidence this pipeline collects.
+   */
+  const basis =
+    lead.evidence.method === "careers-page-link"
+      ? "Linked from the employer's own careers page"
+      : "Exact name match";
+
   return {
     action: "promote",
-    why: `Exact name match on an approved ATS, ${lead.evidence.jobCount} live posting(s).`,
+    why: `${basis}, on an approved ATS, ${lead.evidence.jobCount} live posting(s).`,
   };
 }
 

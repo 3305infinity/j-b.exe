@@ -1,6 +1,7 @@
 import { CategoriesSection } from "@/components/landing/categories-section";
 import { CrowdBand, CrowdSection } from "@/components/landing/crowd-section";
 import { ExploreSection } from "@/components/landing/explore-section";
+import { HighlightsPreview } from "@/components/landing/highlights-preview";
 import { HowItWorksSection } from "@/components/landing/how-it-works-section";
 import { ProgressSection } from "@/components/landing/progress-section";
 import { SiteFooter } from "@/components/landing/site-footer";
@@ -53,6 +54,18 @@ export default function LandingPage() {
             problem before the page starts showing solutions.
           */}
           <CrowdSection />
+
+          {/*
+            Real listings, early. The argument above states the problem;
+            this is the first evidence the product solves it, and it comes
+            before the explanatory sections rather than after them.
+
+            Renders nothing when the catalogue has no qualifying listings,
+            so the page degrades to what it was rather than showing an
+            empty frame.
+          */}
+          <HighlightsPreview />
+
           <ExploreSection />
           <CategoriesSection />
           <HowItWorksSection />

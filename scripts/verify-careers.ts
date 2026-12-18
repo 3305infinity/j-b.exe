@@ -585,6 +585,48 @@ async function discovery() {
     "refused" in approveFromDiscovery(unverifiedLinks),
   );
 
+  /*
+   * A careers page whose only machine-readable thing is the company
+   * blog's RSS feed. This is the common WordPress shape, and it was
+   * approving employers: the declared feed was graded `feed`, `feed`
+   * counts as publication for machines, and the approval went through on
+   * the strength of marketing posts. The feed is now graded for what was
+   * proven about it, so verification failing leaves it unapprovable.
+   */
+  const blogFeed = await discoverCompanyCareers("Bloggy Labs", client({
+    "https://bloggy.test/": page("<p>Bloggy Labs.</p>", "Bloggy Labs"),
+    "https://bloggy.test/careers": page(
+      `<p>We are always hiring. Write to careers@bloggy.test.</p>
+       <link rel="alternate" type="application/rss+xml" href="https://bloggy.test/feed/" />`,
+      "Careers — Bloggy Labs",
+    ),
+    "https://bloggy.test/feed/": `<?xml version="1.0"?>
+      <rss version="2.0"><channel>
+        <title>Bloggy Labs Blog</title>
+        <item><title>Series B announced</title><link>https://bloggy.test/blog/series-b</link></item>
+        <item><title>Our 2026 roadmap</title><link>https://bloggy.test/blog/roadmap-2026</link></item>
+      </channel></rss>`,
+  }), { domains: ["bloggy.test"] });
+
+  check(
+    "a declared feed whose entries are not postings is graded as declared only",
+    blogFeed.finding?.kind === "feed-declared",
+    `${blogFeed.finding?.kind ?? "nothing found"} — ${blogFeed.finding?.detail ?? ""}`,
+  );
+  check(
+    "an unverified declared feed is not publication for machines",
+    !isMachineReadable("feed-declared"),
+  );
+  check(
+    "so a company whose only feed is its blog is refused, not approved",
+    "refused" in approveFromDiscovery(blogFeed),
+    JSON.stringify(approveFromDiscovery(blogFeed)),
+  );
+  check(
+    "a verified jobs feed is still publication for machines",
+    isMachineReadable("feed"),
+  );
+
   /* A careers page that is a brochure plus a button to an ATS. */
   const hints = atsLinksIn(
     `<a href="https://boards.greenhouse.io/acmecorp">See openings</a>

@@ -60,6 +60,20 @@ export function normalizeUrl(raw: string): string {
     const url = new URL(raw);
     url.hash = "";
 
+    /*
+     * Tracking only. `gh_jid` is deliberately **not** here, though it used
+     * to be: it is Greenhouse's job id, not a campaign tag.
+     *
+     * Plenty of employers host every vacancy at one fixed apply path and
+     * identify the posting solely by that parameter — cclim.cclgroup.com,
+     * instacart, databricks — so dropping it reduced every one of their
+     * openings to the same key, and the URL rung then merged them at 0.98
+     * confidence. It had taken 848 distinct Databricks postings down to a
+     * single listing, 460 at MongoDB and 112 at Instacart: sixteen rows
+     * standing in for more than fifteen hundred real vacancies.
+     *
+     * `gh_src` stays, because that one really is the referral tag.
+     */
     const drop = [
       "utm_source",
       "utm_medium",
@@ -67,7 +81,6 @@ export function normalizeUrl(raw: string): string {
       "utm_term",
       "utm_content",
       "gh_src",
-      "gh_jid",
       "lever-source",
       "source",
       "ref",

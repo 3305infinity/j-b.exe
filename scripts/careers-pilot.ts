@@ -37,6 +37,7 @@ import {
 } from "../src/server/discovery/careers";
 import {
   approveFromDiscovery,
+  atsLeadFromCareersPage,
   careersLeadFrom,
   employerSlug,
 } from "../src/server/discovery/careers-leads";
@@ -44,8 +45,11 @@ import {
   evaluateLead,
   shouldReconsider,
   type LeadEvidence,
+  type LeadRecord,
 } from "../src/server/discovery/leads";
 import { createProbeClient } from "../src/server/discovery/probe-fetch";
+import { getConnector } from "../src/server/ingestion/registry";
+import { createHttpClient } from "../src/server/ingestion/http";
 import { classifyIndiaRelevance, tallyRelevance } from "../src/server/ingestion/india-relevance";
 import { runSync } from "../src/server/ingestion/pipeline";
 import { PrismaIngestionStore } from "../src/server/ingestion/store/prisma-store";
@@ -56,6 +60,16 @@ const prisma = new PrismaClient({
 
 const promote = process.argv.includes("--promote");
 const crawl = process.argv.includes("--crawl");
+
+/**
+ * A separate client for probing ATS boards found on careers pages.
+ *
+ * Not the discovery probe client: that one is budgeted for walking an
+ * employer's own site and paced at three seconds for it. An ATS board is
+ * a different host with its own published API and its own policy, so it
+ * gets the ordinary ingestion client the ATS prober already uses.
+ */
+const atsHttp = createHttpClient({ minIntervalMs: 500, timeoutMs: 15_000 });
 
 /**
  * The pilot cohort.
@@ -156,6 +170,8 @@ async function main() {
   }
   const reports: DomainReport[] = [];
   const discoveries: CompanyCareersDiscovery[] = [];
+  /** ATS boards found by link from an employer's own careers page. */
+  const atsLeads: LeadRecord[] = [];
 
   /* ---------------------------- discovery --------------------------- */
 
@@ -192,12 +208,51 @@ async function main() {
 
     report.discoveryMethod = `domain ${discovery.domain} confirmed from its own page; ${discovery.finding?.kind ?? "nothing"} at ${discovery.careersUrl ?? "no careers page"}`;
 
-    if (discovery.atsHints.length > 0) {
-      const hints = discovery.atsHints.map((h) => `${h.sourceId}/${h.boardId}`).join(", ");
-      report.failures.push(
-        `Their careers page links out to an ATS (${hints}). That board belongs to the existing ATS prober, not to this connector.`,
+    /*
+     * An ATS link on the employer's own careers page.
+     *
+     * This connector cannot read such a board — that is the ATS
+     * connectors' job — but the link itself is the best ownership
+     * evidence discovery produces, and it used to be reported and then
+     * dropped. Razorpay is the case in point: no name-derived token
+     * resolves for them, while their careers page names
+     * greenhouse/razorpaysoftwareprivatelimited outright.
+     *
+     * So the hint is turned into an ordinary lead and put through the
+     * ordinary rules. Nothing is promoted here that `evaluateLead` would
+     * not promote from any other source.
+     */
+    for (const hint of discovery.atsHints) {
+      const label = `${hint.sourceId}/${hint.boardId}`;
+      const connector = getConnector(hint.sourceId);
+      if (!connector?.probeBoard) {
+        report.failures.push(`Careers page links to ${label}, which has no probe.`);
+        continue;
+      }
+
+      const atsLead = await atsLeadFromCareersPage({
+        companyName: name,
+        careersPageUrl: discovery.careersUrl ?? `https://${discovery.domain}`,
+        domain: discovery.domain,
+        hint,
+        probe: (sourceId, boardId) =>
+          getConnector(sourceId)!.probeBoard!(boardId, atsHttp),
+      });
+
+      if (!atsLead) {
+        report.failures.push(`Careers page links to ${label}, but that board did not answer.`);
+        console.log(`  → ATS link ${label}: board did not answer`);
+        continue;
+      }
+
+      atsLeads.push(atsLead);
+      const atsDecision = evaluateLead(atsLead);
+      console.log(
+        `  → ATS link ${label}: ${atsLead.evidence.jobCount} posting(s), ${atsDecision.action} — ${atsDecision.why}`,
       );
-      console.log(`  → links out to an ATS: ${hints}`);
+      report.failures.push(
+        `Careers page links to ${label} (${atsLead.evidence.jobCount} live posting(s)); handled as an ATS lead, not by this connector.`,
+      );
     }
 
     const approval = approveFromDiscovery(discovery);
@@ -349,6 +404,46 @@ async function main() {
     { created: 0, extracted: 0, india: 0, merged: 0 },
   );
 
+  /* ------------- ATS boards linked from careers pages ------------- */
+
+  let atsPromoted = 0;
+  let atsHeld = 0;
+
+  if (atsLeads.length > 0) {
+    console.log("\n\nATS boards linked from these careers pages\n" + "=".repeat(78));
+
+    for (const lead of atsLeads) {
+      const decision = evaluateLead(lead);
+      const label = `${lead.detectedAts}/${lead.detectedBoardId}`;
+      console.log(`\n${lead.name} -> ${label}`);
+      console.log(`  evidence      ${lead.evidence.probe}`);
+      console.log(`  grade         ${lead.evidence.grade} (${lead.confidence})`);
+      console.log(`  authorization ${lead.evidence.authorization}`);
+      console.log(`  decision      ${decision.action} — ${decision.why}`);
+
+      if (!promote) continue;
+
+      const recorded = await store.recordDiscoveredCompany(lead);
+      if (recorded.promotedAt) {
+        console.log("  → already a registered board; the lead was updated, not duplicated");
+        continue;
+      }
+      if (decision.action !== "promote") {
+        atsHeld++;
+        console.log("  → held for review; no board registered");
+        continue;
+      }
+      const board = await store.promoteDiscoveredCompany(recorded.id);
+      if (board) {
+        atsPromoted++;
+        console.log(`  → registered ${board.sourceId}/${board.boardIdentifier}`);
+      } else {
+        atsHeld++;
+        console.log("  → promotion refused by the store guard");
+      }
+    }
+  }
+
   const machineReadable = discoveries.filter(
     (d) => d.finding && isMachineReadable(d.finding.kind),
   ).length;
@@ -363,6 +458,7 @@ async function main() {
   console.log(`  link lists only               ${linksOnly}  (held — inference is not an invitation)`);
   console.log(`  client-rendered               ${jsRendered}  (JS_RENDER_REQUIRED; no browser in this gate)`);
   console.log(`  employers currently approved  ${approvedEmployers().length}`);
+  console.log(`  ATS boards linked from pages  ${atsLeads.length}  (promoted ${atsPromoted}, held ${atsHeld})`);
   console.log(`  opportunities extracted       ${totals.extracted}`);
   console.log(`  NEW UNIQUE OPPORTUNITIES      ${totals.created}`);
   console.log(`  duplicates merged             ${totals.merged}`);

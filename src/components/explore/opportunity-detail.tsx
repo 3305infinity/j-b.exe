@@ -22,6 +22,7 @@ import {
   Wallet,
 } from "lucide-react";
 
+import { DetailEngagement } from "@/components/engagement/detail-engagement";
 import { useToast } from "@/components/providers/toast-provider";
 import { EligibilityPanel } from "@/components/explore/eligibility-panel";
 import { ApplyAction } from "@/components/explore/apply-action";
@@ -36,6 +37,7 @@ import { Card, CardTitle } from "@/components/ui/surface";
 import { useApplications } from "@/hooks/use-applications";
 import { useRequireAuth } from "@/hooks/use-auth";
 import { useRecordView } from "@/hooks/use-my-opportunities";
+import { useViewTracking } from "@/hooks/use-view-tracking";
 import { useSaved } from "@/hooks/use-saved";
 import {
   describeCompensation,
@@ -302,6 +304,18 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
     recordView(job.id);
   }, [job.id, recordView]);
 
+  /*
+   * The public view counter, which is a different fact from the line above.
+   *
+   * `recordView` is personal: it feeds "recently viewed" on My
+   * Opportunities, is keyed to the account and never leaves it. This one is
+   * the community number shown on the card, deduplicated per viewer per UTC
+   * day and stored against an opaque key rather than a user id. They are
+   * deliberately not merged — one is private history, the other is public
+   * aggregate, and a single table would have to be both.
+   */
+  useViewTracking(job.id);
+
   const intel = job.intelligence;
   const saved = isSaved(job.id);
   const tracked = byOpportunity(job.id);
@@ -472,6 +486,9 @@ export function OpportunityDetailView({ job }: { job: JobDetail }) {
             anything for you.
           </p>
         </div>
+
+        {/* What the community has done with this listing. */}
+        <DetailEngagement opportunityId={job.id} />
       </div>
 
       {/* Facts */}

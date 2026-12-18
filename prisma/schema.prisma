@@ -488,6 +488,11 @@ model Opportunity {
   dismissedBy       DismissedOpportunity[]
   views             OpportunityView[]
   notifications     Notification[]
+  votes             OpportunityVote[]
+  viewEvents        OpportunityViewEvent[]
+  applyClicks       OpportunityApplyClick[]
+  engagement        OpportunityEngagement?
+  highlight         OpportunityHighlight?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -691,6 +696,7 @@ model User {
   alerts        Alert[]
   dismissed     DismissedOpportunity[]
   views         OpportunityView[]
+  votes         OpportunityVote[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1239,4 +1245,205 @@ model LlmRequestLog {
   @@index([createdAt])
   @@index([provider, status])
   @@index([opportunityId])
+}
+
+/**
+ * --------------------------------------------------------------------------
+ */
+/**
+ * Community engagement and highlight ranking
+ */
+/**
+ * --------------------------------------------------------------------------
+ */
+
+/// Which way a visitor voted on one opportunity.
+enum VoteValue {
+  UP
+  DOWN
+}
+
+/// Why a highlight label is on a listing.
+///
+/// Kept distinct so a reader can always tell a computed label from one a
+/// human put there. The two are never merged into a single "featured"
+/// boolean, because then nobody can audit the automated scorer.
+enum HighlightOrigin {
+  /// Produced by the scorer in src/server/highlights.
+  AUTOMATED
+  /// Set by an administrator, overriding the scorer.
+  MANUAL
+}
+
+/// One visitor's standing opinion of one opportunity.
+///
+/// Identity is **either** a signed-in user or an anonymous visitor id, never
+/// both, and exactly one of the two columns is set. Postgres treats NULLs as
+/// distinct in a unique index, so `@@unique([opportunityId, userId])` and
+/// `@@unique([opportunityId, anonId])` each constrain only the rows that
+/// carry that column — which is precisely the "one active vote per voter"
+/// rule, enforced by the database rather than by the handler.
+///
+/// Changing a vote updates this row; removing it deletes the row. There is
+/// no history table: the product question is "what does the community think
+/// now", and retaining every flip would be personal data kept for nothing.
+model OpportunityVote {
+  id String @id @default(cuid())
+
+  opportunityId String
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  /// Set for signed-in voters. Null for anonymous ones.
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// Set for anonymous voters: the opaque id from the signed visitor cookie.
+  /// Never an IP address and never reversible to a person.
+  anonId String?
+
+  value VoteValue
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([opportunityId, userId])
+  @@unique([opportunityId, anonId])
+  @@index([opportunityId, value])
+  @@index([userId])
+  @@index([updatedAt])
+}
+
+/// That somebody opened one opportunity's detail page, once in a window.
+///
+/// A row is written only when the (opportunity, viewer, day) triple is new,
+/// so a refresh loop cannot inflate anything: the unique index is the
+/// deduplication, not a check-then-insert in the handler.
+///
+/// `viewerKey` is an opaque identifier — a user id for signed-in readers,
+/// the anonymous visitor id otherwise. `day` is a UTC date string, which is
+/// what makes the window exactly one calendar day per viewer per listing.
+///
+/// These rows are raw event data and are pruned on a schedule; the durable
+/// number lives in OpportunityEngagement.
+model OpportunityViewEvent {
+  id String @id @default(cuid())
+
+  opportunityId String
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  /// Opaque. Not joinable to User by anything the public API returns.
+  viewerKey String
+  /// UTC `YYYY-MM-DD`, the deduplication window.
+  day       String
+
+  createdAt DateTime @default(now())
+
+  @@unique([opportunityId, viewerKey, day])
+  @@index([opportunityId, createdAt])
+  @@index([createdAt])
+}
+
+/// That somebody followed the Apply link out to the employer.
+///
+/// Deliberately NOT an application. Opening a form proves intent and nothing
+/// else, which is why this is counted and displayed separately from the
+/// confirmed applications held in `Application.appliedAt`. One row per
+/// viewer per opportunity, so a person clicking Apply five times is one
+/// click-through, not five.
+model OpportunityApplyClick {
+  id String @id @default(cuid())
+
+  opportunityId String
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  /// Same opaque identity as a view event.
+  viewerKey String
+
+  createdAt DateTime @default(now())
+  /// Updated when the same viewer clicks again, so the row stays one row.
+  lastAt    DateTime @default(now())
+
+  @@unique([opportunityId, viewerKey])
+  @@index([opportunityId])
+  @@index([createdAt])
+}
+
+/// Denormalised engagement totals for one opportunity.
+///
+/// Exists for reads, not as the source of truth: every number here is
+/// recomputable from the event tables and from `Application`. Cards and the
+/// trending ranker need these counts for hundreds of listings at a time, and
+/// counting rows per card is the N+1 this avoids.
+///
+/// Counters are moved with atomic `increment` operations inside the same
+/// transaction as the event insert, so a counter cannot drift from its
+/// events because of two concurrent requests.
+model OpportunityEngagement {
+  opportunityId String      @id
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  /// Unique viewers, all time. Never an impression count.
+  views                 Int @default(0)
+  upvotes               Int @default(0)
+  downvotes             Int @default(0)
+  /// Distinct viewers who followed the Apply link out.
+  applyClicks           Int @default(0)
+  /// Distinct users who confirmed they applied. Mirrors Application rows
+  /// whose `appliedAt` is set; never incremented by a click.
+  confirmedApplications Int @default(0)
+
+  /// Engagement observed inside the trending window, recomputed by the job
+  /// rather than incremented, so it can fall as well as rise.
+  recentViews Int @default(0)
+  recentVotes Int @default(0)
+
+  /// The computed trending score, and when it was computed.
+  trendingScore Float    @default(0)
+  computedAt    DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([trendingScore])
+  @@index([views])
+}
+
+/// A listing's highlight score, the evidence behind it, and any override.
+///
+/// One row per scored opportunity. `score` and `labels` are what the scorer
+/// produced; `reasons` records the factors that fired, so every label on the
+/// site can be traced to the evidence that justified it.
+///
+/// An administrator's decision lives in the separate `manual*` columns and
+/// never overwrites the computed values — that is what keeps "the scorer
+/// thinks this is good" and "a person said so" distinguishable after the
+/// fact, and lets the scorer keep running underneath an override.
+model OpportunityHighlight {
+  opportunityId String      @id
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  /// Which ranking strategy produced this row: "hackathon" or "internship".
+  strategy String
+
+  /// 0..100, from the configured scoring factors.
+  score   Float    @default(0)
+  /// Labels the evidence supports, e.g. ["recognized-organizer"].
+  labels  String[]
+  /// Factor name -> points awarded, plus the evidence string. Auditable.
+  reasons Json?
+
+  /// Administrator overrides. Null means "the scorer decides".
+  manualScore      Float?
+  /// Force into, or out of, the featured sections.
+  manualFeatured   Boolean?
+  /// Labels an administrator removed as misleading.
+  suppressedLabels String[]
+  manualNote       String?
+  manualByUserId   String?
+  manualAt         DateTime?
+
+  computedAt DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([strategy, score])
+  @@index([manualFeatured])
 }

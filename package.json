@@ -50,7 +50,12 @@
     "clean:boards": "tsx --conditions=react-server scripts/clean-test-boards.ts",
     "verify:salary": "tsx --conditions=react-server scripts/verify-salary.ts",
     "verify:careers": "tsx --conditions=react-server scripts/verify-careers.ts",
-    "careers": "tsx --conditions=react-server scripts/careers-pilot.ts"
+    "careers": "tsx --conditions=react-server scripts/careers-pilot.ts",
+    "verify:github": "tsx --conditions=react-server scripts/verify-github.ts",
+    "verify:highlights": "tsx --conditions=react-server scripts/verify-highlights.ts",
+    "verify:engagement": "tsx --conditions=react-server scripts/verify-engagement.ts",
+    "github-pilot": "tsx --conditions=react-server scripts/github-pilot.ts",
+    "reconcile:engagement": "tsx --conditions=react-server scripts/reconcile-engagement.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

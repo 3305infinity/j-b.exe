@@ -5,6 +5,8 @@ import { getPrisma } from "@/server/db";
 import { enforceRateLimit } from "@/server/net/rate-limit";
 import { requireUser } from "@/server/session";
 import { toDbStage, toUiStage } from "@/server/stages";
+import { syncConfirmedApplications } from "@/server/engagement/store";
+import { invalidateHighlights } from "@/server/highlights/sections";
 
 export const dynamic = "force-dynamic";
 
@@ -72,6 +74,15 @@ export async function PATCH(
   }
 
   const updated = await db.application.update({ where: { id }, data });
+
+  /*
+   * The public "N people applied" counter is derived from these rows, so it
+   * is recomputed whenever one of them moves. Derived rather than
+   * incremented because a user can advance, retreat, correct or withdraw an
+   * application, and only a recount stays right under all four.
+   */
+  await syncConfirmedApplications(updated.opportunityId, db);
+  invalidateHighlights();
 
   return NextResponse.json({
     id: updated.id,

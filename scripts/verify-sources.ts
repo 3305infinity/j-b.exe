@@ -241,6 +241,65 @@ function statusResolution() {
     ),
   );
 
+  /*
+   * The three Indian-platform candidates, each pinned to the reason it
+   * failed rather than to the verdict alone. All three look integrable
+   * from a distance, and each is the cheap mistake it invites:
+   *
+   *  - Unstop publishes `Allow: /api/public/*` and then answers 403 there.
+   *  - HackerEarth hands over a working JSON feed and forbids its reuse.
+   *  - HackerRank has no job board at all, which is easy to miss because
+   *    the company is obviously in the hiring business.
+   */
+  check(
+    "a robots.txt allowance the server then refuses is not access",
+    coverageStatus(SOURCE_CATALOG.find((s) => s.id === "unstop")!, quiet) ===
+      "blocked",
+  );
+  check(
+    "and the 403 is on record, not just the conclusion",
+    SOURCE_BLOCKERS.unstop!.reason.includes("403") &&
+      SOURCE_BLOCKERS.unstop!.reason.includes("Allow: /api/public/*"),
+  );
+  check(
+    "with the evasion explicitly ruled out rather than left open",
+    SOURCE_BLOCKERS.unstop!.nextAction.includes("Do not look for a User-Agent"),
+  );
+
+  check(
+    "a working public feed is still blocked when the terms forbid reuse",
+    coverageStatus(
+      SOURCE_CATALOG.find((s) => s.id === "hackerearth")!,
+      quiet,
+    ) === "partnership-required",
+  );
+  check(
+    "and the clause that decides it is quoted",
+    SOURCE_BLOCKERS.hackerearth!.reason.includes(
+      "internal business purposes",
+    ),
+  );
+  check(
+    "a source blocked only by its terms is recorded as worth asking",
+    SOURCE_BLOCKERS.hackerearth!.nextAction.includes("permission"),
+  );
+
+  check(
+    "a platform with no public job board says so rather than implying a feed",
+    SOURCE_BLOCKERS.hackerrank!.reason.includes("no public job board"),
+  );
+  check(
+    "and separates the two halves, since they fail differently",
+    SOURCE_BLOCKERS.hackerrank!.reason.includes("/contests/"),
+  );
+
+  for (const id of ["unstop", "hackerearth", "hackerrank"]) {
+    const meta = SOURCE_CATALOG.find((s) => s.id === id)!;
+    check(`${id} is not claimed to be implemented`, meta.kind === "PLACEHOLDER");
+    check(`${id} is not enabled`, meta.enabledByDefault === false);
+    check(`${id} is not implemented in its blocker`, SOURCE_BLOCKERS[id]!.implemented === false);
+  }
+
   // A live source must still have to earn it with rows.
   const greenhouse = SOURCE_CATALOG.find((s) => s.id === "greenhouse")!;
   check(

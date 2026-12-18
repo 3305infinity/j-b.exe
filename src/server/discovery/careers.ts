@@ -299,8 +299,25 @@ export type JobDataKind =
   | "json-ld"
   /** A sitemap of posting URLs, proven by one carrying a JobPosting. */
   | "sitemap"
-  /** An RSS or Atom feed of postings. */
+  /**
+   * An RSS or Atom feed of postings, proven by its own entries.
+   *
+   * Only ever set by `verifyFeed`, after entries shaped like individual
+   * postings were found and one of them was shown to carry the
+   * employer's own `JobPosting` data.
+   */
   | "feed"
+  /**
+   * A feed the page declares, which has not been shown to carry jobs.
+   *
+   * Distinct from `feed`, and the distinction is load-bearing. Nearly
+   * every declared feed is the company blog — MoEngage's careers page
+   * declares WordPress's `/feed/`, which carries marketing posts — so
+   * treating a declaration as an invitation approves an employer on the
+   * strength of their blog. It is a candidate to follow up, in exactly
+   * the sense `links` is, and is graded the same way.
+   */
+  | "feed-declared"
   /**
    * A listing page whose linked posting pages carry JobPosting data.
    *
@@ -496,7 +513,7 @@ export function inspectCareersPage(url: string, html: string): CareersFinding {
   if (feeds.length > 0) {
     return {
       url,
-      kind: "feed",
+      kind: "feed-declared",
       count: feeds.length,
       followUps: feeds,
       detail: `declares ${feeds.length} feed(s), unverified: ${feeds.slice(0, 2).join(", ")}`,
@@ -693,11 +710,19 @@ export async function discoverCompanyCareers(
      * WordPress's `/feed/`, which carries press releases — so it counts
      * only once its own entries are shown to be vacancies.
      */
-    if (finding.kind === "feed") {
+    if (finding.kind === "feed-declared") {
       const verified = await verifyFeed(finding.followUps, http, attempts);
       if (verified) {
         return result(domain, domainEvidence, robots, verified.url, verified);
       }
+      /*
+       * Verification failed, so the finding stays `feed-declared` and
+       * falls through to `best` as the weak candidate it is. It is kept
+       * rather than dropped because "this page declares only a blog
+       * feed" is a more useful thing for a reviewer to read than
+       * "nothing found", and it is no longer machine-readable, so it
+       * cannot approve the employer on the way past.
+       */
     }
 
     if (!best || rank(finding.kind) > rank(best.kind)) best = finding;
@@ -865,17 +890,28 @@ async function verifyFeed(
   return null;
 }
 
+/**
+ * How informative one finding is, when several pages were inspected.
+ *
+ * A total order, so the choice of `best` never depends on which page
+ * happened to be checked first. Job-shaped links outrank an unverified
+ * declared feed for the reason given at `inspectCareersPage`: a link on a
+ * careers page is at least about hiring, while a declared feed is usually
+ * the blog.
+ */
 function rank(kind: JobDataKind): number {
   switch (kind) {
     case "json-ld":
-      return 6;
+      return 7;
     case "sitemap":
-      return 5;
+      return 6;
     case "page-links":
-      return 4;
+      return 5;
     case "feed":
-      return 3;
+      return 4;
     case "links":
+      return 3;
+    case "feed-declared":
       return 2;
     case "js-rendered":
       return 1;

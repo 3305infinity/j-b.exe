@@ -99,6 +99,18 @@ export const SOURCE_BLOCKERS: Record<string, SourceBlocker> = {
    * Partnership required — a real path exists, permission does not.
    * ------------------------------------------------------------------ */
 
+  internshiptracker: {
+    status: "partnership-required",
+    reason:
+      "The data is published and trivially readable — data/listings.json on the default branch, 428 records, no key — and the LICENSE is what stands in the way, not the access. It reads: \"This repository is published so that students can view the internship listings. No license is granted to copy, modify, distribute, host, or use the source code, data or any part of this project, in whole or in part, without prior written permission from the copyright holder.\" That names the data and names hosting, which is exactly what ingesting it would be. A public repository is publication, not a licence, so this stays unread.",
+    implemented: false,
+    nextAction:
+      "Write to the repository owner (Sarthak Mohite) asking for written permission to ingest data/listings.json, offering attribution and a link back on every listing. This is the most India-relevant of the three GitHub lists — 81 open internships, almost all in Bengaluru, Hyderabad, Pune and Chennai — so the permission is worth asking for.",
+    alternativeRoute:
+      "Their own LICENSE says listings link to the companies' official career pages, and each record names the ATS behind it: 43 Workday, 12 custom, 9 Eightfold, 6 Phenom, 5 Oracle HCM, 3 Lever, 2 SmartRecruiters, 1 Greenhouse across 34 employers. Company names are facts, not their compilation — so feeding those employers into the existing ATS board prober reaches the same vacancies from the employers' own boards, which the Lever, Greenhouse, Ashby and SmartRecruiters connectors already read.",
+    checkedOn: "2026-12-17",
+  },
+
   hackerearth: {
     status: "partnership-required",
     reason:
@@ -108,19 +120,33 @@ export const SOURCE_BLOCKERS: Record<string, SourceBlocker> = {
       "Write to HackerEarth asking for express permission to index their public challenge feed, citing the open endpoint and their robots.txt. This is a one-sentence permission away from being the easiest competition source in the list.",
     alternativeRoute:
       "Hackathons that run on HackerEarth are usually announced by their own organisers too; those organiser pages carry the same registration link and are reachable without permission.",
-    checkedOn: "2026-12-15",
+    /*
+     * Re-verified 2026-12-17, end to end rather than carried forward:
+     * robots.txt unchanged, /chrome-extension/events/ still 200 JSON with
+     * live hackathons, and the terms still carry the sentence quoted
+     * above — which also says "not for resale or unauthorized
+     * distribution to any third party", squarely covering a public
+     * catalogue.
+     */
+    checkedOn: "2026-12-17",
   },
 
   unstop: {
-    status: "partnership-required",
+    /*
+     * Downgraded from `partnership-required` on 2026-12-17. The earlier
+     * note recorded endpoints that "do return real JSON without
+     * authentication"; they no longer do, so the blocker is now the
+     * access control rather than the unreadable terms behind it.
+     */
+    status: "blocked",
     reason:
-      "robots.txt explicitly allows /api/public/*, and those endpoints do return real hackathon, internship and job JSON without authentication. Against that, the site bundle ships a blocklist of automated clients and the legal pages are JS- and cookie-gated, so the terms that would settle the question cannot be read. Permission that cannot be verified is not permission.",
+      "Their robots.txt still says `Allow: /api/public/*` — re-read today — but the endpoint under it no longer answers. /api/public/opportunity/search-result returns HTTP 403 from CloudFront for both opportunity=jobs and opportunity=internships, as does https://unstop.com/ itself, while https://unstop.com/jobs serves 200. So this is not a client-wide ban; it is a refusal aimed at the API. The permitted HTML page is no way round it either: it is a client-rendered shell with no JSON-LD, no __NEXT_DATA__ and no listing data at all. A robots.txt that grants what the server then refuses grants nothing, and the only remaining route is to find a client string the edge does not recognise, which is defeating an access control rather than using a public API.",
     implemented: false,
     nextAction:
-      "Ask Unstop in writing for permission to use /api/public/*, citing their own robots.txt. Do not look for a User-Agent that gets through the blocklist.",
+      "Ask Unstop in writing for a data agreement or an allowance for an identified client, citing their own robots.txt line and the 403. Do not look for a User-Agent that gets through — that is the one thing their edge rule is there to stop.",
     alternativeRoute:
-      "Competitions on Unstop are usually run by colleges and companies who also announce them on their own sites.",
-    checkedOn: "2026-12-11",
+      "Competitions on Unstop are usually run by colleges and companies who also announce them on their own sites, and those pages carry the same registration link.",
+    checkedOn: "2026-12-17",
   },
 
   buddy4study: {
@@ -264,13 +290,13 @@ export const SOURCE_BLOCKERS: Record<string, SourceBlocker> = {
   hackerrank: {
     status: "blocked",
     reason:
-      "Re-checked on the live robots.txt: /contests/ is disallowed, with only the bare /contests$ index allowed, and /rest/ is disallowed too. The pages that list actual contests are precisely the ones excluded, so there is nothing permitted to read.",
+      "Two halves, blocked for two different reasons. Contests: robots.txt still disallows /contests/ and /rest/, allowing only the bare /contests index — and that index is a 204 KB client-rendered shell whose one contest link, /contests/archived, points straight back into the disallowed prefix, so honouring robots.txt leaves nothing to read. Jobs: there is no public job board to integrate. Their sitemap index resolves to 247 URLs that are entirely marketing, blog and FAQ pages, with no listing of any kind, and every \"hiring\" URL is a product page for their assessment software. HackerRank sells screening tools to employers; it does not publish vacancies to candidates.",
     implemented: false,
     nextAction:
-      "Nothing to build. Revisit only if HackerRank publishes a feed or relaxes robots.txt.",
+      "Nothing to build, and nothing to ask for on the jobs side — the product does not exist. Revisit contests only if HackerRank publishes a feed or relaxes robots.txt.",
     alternativeRoute:
-      "Codeforces is already live and covers competitive programming contests under a permissive API.",
-    checkedOn: "2026-12-15",
+      "Codeforces is already live and covers competitive programming contests under a permissive API, and Devpost, MLH, Devfolio and Hack Club cover hackathons.",
+    checkedOn: "2026-12-17",
   },
 
   daad: {
