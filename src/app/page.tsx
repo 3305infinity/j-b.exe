@@ -1,7 +1,6 @@
 import { CategoriesSection } from "@/components/landing/categories-section";
-import { CrowdBand, CrowdSection } from "@/components/landing/crowd-section";
-import { ExploreSection } from "@/components/landing/explore-section";
-import { HighlightsPreview } from "@/components/landing/highlights-preview";
+import { CrowdBand } from "@/components/landing/crowd-section";
+import { LandingHighlights } from "@/components/landing/highlights";
 import { HowItWorksSection } from "@/components/landing/how-it-works-section";
 import { ProgressSection } from "@/components/landing/progress-section";
 import { SiteFooter } from "@/components/landing/site-footer";
@@ -50,23 +49,21 @@ export default function LandingPage() {
           />
 
           {/*
-            The argument goes first, straight after the hero: state the
-            problem before the page starts showing solutions.
+            Real listings first, straight after the hero.
+
+            Two sections used to come before this one: the argument about
+            why opportunities get missed, with the source counts, and a
+            second copy of the catalogue filtered to India. Both are gone.
+            The hero already makes the argument, and a page that explains
+            itself twice before showing anything is a page that does not
+            trust what it has — so the first thing below the fold is now
+            actual opportunities.
+
+            Renders nothing when no shelf qualifies, so the page degrades
+            to the explanatory sections rather than showing empty frames.
           */}
-          <CrowdSection />
+          <LandingHighlights />
 
-          {/*
-            Real listings, early. The argument above states the problem;
-            this is the first evidence the product solves it, and it comes
-            before the explanatory sections rather than after them.
-
-            Renders nothing when the catalogue has no qualifying listings,
-            so the page degrades to what it was rather than showing an
-            empty frame.
-          */}
-          <HighlightsPreview />
-
-          <ExploreSection />
           <CategoriesSection />
           <HowItWorksSection />
           <ProgressSection />

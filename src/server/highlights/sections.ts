@@ -341,11 +341,21 @@ async function buildRanking(db: PrismaClient, now: Date): Promise<RankedSections
     if (items.length > 0) sections.push({ id, title, because, href, items });
   };
 
-  /* 1. Featured hackathons and competitions. */
+  /*
+   * 1. Trending hackathons and competitions.
+   *
+   * The heading says "Trending" and the selection is still the quality
+   * score — these are the hackathons we rank highest right now, not the
+   * ones with the most clicks. The sentence below therefore says exactly
+   * what the ranking reads, so the shelf cannot be taken as a popularity
+   * chart. The separate engagement-driven shelf is `trending`, which is
+   * computed from views, votes and applications and is a different claim;
+   * see `trending.ts`.
+   */
   pick(
     "featured-hackathons",
-    "Featured hackathons & competitions",
-    `Open hackathons and competitions scoring at least ${FEATURED_THRESHOLD}/100 on organiser corroboration, an explicitly stated prize, registration still being open, and how completely the listing describes itself.`,
+    "Trending hackathons & competitions",
+    `The open hackathons and competitions we rank highest right now — scored out of 100 on organiser corroboration, an explicitly stated prize, registration still being open, and how completely the listing describes itself, with ${FEATURED_THRESHOLD} the bar to appear here. This is our ranking, not a count of clicks.`,
     "/explore?types=HACKATHON,BUILDATHON,COMPETITION",
     scored
       .filter((s) => HACKATHON_TYPES.includes(s.input.type) && s.score >= FEATURED_THRESHOLD)

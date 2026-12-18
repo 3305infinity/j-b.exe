@@ -8,6 +8,7 @@ import { EngagementStats } from "@/components/engagement/engagement-stats";
 import { HighlightLabels } from "@/components/engagement/highlight-labels";
 import { VoteButtons, type VoteState } from "@/components/engagement/vote-buttons";
 import { JobCard } from "@/components/explore/job-card";
+import { CoverflowCarousel } from "@/components/ui/coverflow-carousel";
 import type { JobCard as JobCardData } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -84,7 +85,26 @@ export function useHighlights(preview = false) {
   return { sections, failed };
 }
 
-/** One card, with its labels and engagement controls attached. */
+/**
+ * One card: labels, the listing, and its engagement controls.
+ *
+ * ## Why this is a single bordered shell
+ *
+ * The labels used to sit above the card and the engagement row below it,
+ * both outside its border. On screen that read as three loose fragments
+ * around a bordered box rather than one card, and in a carousel the
+ * partially-visible slide showed floating label chips with no card under
+ * them — which looks broken rather than clipped.
+ *
+ * So the shell owns the border and the background and the listing is
+ * rendered without its own. The listing's full-card click overlay stays
+ * inside its own `<article>`, so it still covers exactly the listing and
+ * never swallows a vote button.
+ *
+ * `h-full` with `mt-auto` on the engagement row keeps every card in a row
+ * the same height with its controls on a common baseline, however much or
+ * little the listing itself has to say.
+ */
 function HighlightJobCard({ card }: { card: HighlightCard }) {
   const initial: VoteState = {
     up: card.engagement.up,
@@ -93,18 +113,20 @@ function HighlightJobCard({ card }: { card: HighlightCard }) {
   };
 
   return (
-    <div className="flex flex-col">
+    <div className="flex h-full flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-sm transition-colors duration-200 hover:border-line-strong">
       {card.highlight.labels.length > 0 && (
-        <HighlightLabels labels={card.highlight.labels} className="mb-2" />
+        <HighlightLabels
+          labels={card.highlight.labels}
+          className="border-b border-line/70 px-4 py-2.5 sm:px-5"
+        />
       )}
 
-      <JobCard job={card} />
+      <JobCard
+        job={card}
+        className="rounded-none border-0 bg-transparent hover:bg-transparent"
+      />
 
-      {/*
-        Engagement sits below the card rather than inside it, so the card
-        component stays exactly what it is everywhere else in the product.
-      */}
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1">
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line/70 px-4 py-3 sm:px-5">
         <EngagementStats engagement={card.engagement} />
         <VoteButtons opportunityId={card.id} initial={initial} />
       </div>
@@ -115,9 +137,12 @@ function HighlightJobCard({ card }: { card: HighlightCard }) {
 export function HighlightSection({
   section,
   compact = false,
+  carousel = false,
 }: {
   section: HighlightSectionData;
   compact?: boolean;
+  /** Horizontal rail instead of a grid. */
+  carousel?: boolean;
 }) {
   const [showWhy, setShowWhy] = React.useState(false);
 
@@ -157,18 +182,30 @@ export function HighlightSection({
         </p>
       )}
 
-      <div
-        className={cn(
-          "mt-4 grid gap-4",
-          compact
-            ? "sm:grid-cols-2 lg:grid-cols-3"
-            : "lg:grid-cols-2 xl:grid-cols-3",
-        )}
-      >
-        {section.items.map((card) => (
-          <HighlightJobCard key={card.id} card={card} />
-        ))}
-      </div>
+      {carousel ? (
+        <CoverflowCarousel
+          className="mt-4"
+          label={section.title}
+          slides={section.items.map((card) => ({
+            id: card.id,
+            label: card.title,
+            content: <HighlightJobCard card={card} />,
+          }))}
+        />
+      ) : (
+        <div
+          className={cn(
+            "mt-4 grid gap-4",
+            compact
+              ? "sm:grid-cols-2 lg:grid-cols-3"
+              : "lg:grid-cols-2 xl:grid-cols-3",
+          )}
+        >
+          {section.items.map((card) => (
+            <HighlightJobCard key={card.id} card={card} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

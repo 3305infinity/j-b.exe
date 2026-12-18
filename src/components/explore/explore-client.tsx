@@ -13,7 +13,6 @@ import {
 import { ActiveFilterChips } from "@/components/explore/active-filter-chips";
 import { FilterPanel } from "@/components/explore/filter-panel";
 import { CategoryNav } from "@/components/explore/category-nav";
-import { HighlightSections } from "@/components/engagement/highlight-sections";
 import { JobCard } from "@/components/explore/job-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogTitle, SheetContent } from "@/components/ui/dialog";
@@ -177,23 +176,14 @@ export function ExploreClient() {
       <CategoryNav facets={data?.facets} />
 
       {/*
-        Highlight shelves, on the unfiltered view only.
+        The highlight shelves are not here. They live on the landing page,
+        which is where somebody is still deciding what to look at; Discover
+        is where they have already decided, and the catalogue should be the
+        first thing on it rather than something below a set of shelves.
 
-        The note below records why ten horizontal carousels were removed
-        from this spot: they buried the catalogue a screen-height down, so
-        the default answer to "show me opportunities" became "scroll".
-        That objection is respected rather than reversed.
-
-        These are different in the two ways that caused the problem. They
-        are vertical grids, so nothing is clipped behind a horizontal
-        scrollbar and every card in a shelf is visible at once. And they
-        appear only when the reader has neither searched nor filtered — the
-        moment somebody expresses an intent, the shelves get out of the way
-        and the results are the page again.
+        This is the same objection the note below records about the
+        carousels, reached again from the other direction.
       */}
-      {activeCount === 0 && !hasQuery && (
-        <HighlightSections className="pt-2" />
-      )}
 
       {/*
         The curated shelves used to sit here, on the unfiltered view: ten

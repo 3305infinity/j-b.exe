@@ -54,7 +54,22 @@ function Meta({
   );
 }
 
-export function JobCard({ job }: { job: JobCardData }) {
+export function JobCard({
+  job,
+  className,
+}: {
+  job: JobCardData;
+  /**
+   * Merged over the card's own chrome.
+   *
+   * Exists so a caller that puts this card inside its own bordered shell
+   * can neutralise the border and background here — two nested borders
+   * read as a card inside a card. `cn` is tailwind-merge, so `border-0`
+   * genuinely replaces the border class rather than losing to it on
+   * source order. Nothing else about the card changes.
+   */
+  className?: string;
+}) {
   const { isSaved, toggleSaved } = useSaved();
   const { track, byOpportunity } = useApplications();
   const { ensureSignedIn } = useRequireAuth();
@@ -124,7 +139,12 @@ export function JobCard({ job }: { job: JobCardData }) {
   }
 
   return (
-    <article className="group relative rounded-xl border border-line bg-surface p-4 transition-colors duration-200 hover:border-line-strong hover:bg-foreground/[0.02] sm:p-5">
+    <article
+      className={cn(
+        "group relative rounded-xl border border-line bg-surface p-4 transition-colors duration-200 hover:border-line-strong hover:bg-foreground/[0.02] sm:p-5",
+        className,
+      )}
+    >
       <div className="flex gap-4">
         <OrgMark mark={job.companyMark} className="size-12 shrink-0 text-[14px]" />
 
