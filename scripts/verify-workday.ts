@@ -869,7 +869,7 @@ function registration() {
     String(meta?.defaultMaxItemsPerRun),
   );
   check(
-    "requests are spaced wide, because Workday throttles per IP across a window",
+    "requests are spaced wide, because Workday throttles per tenant",
     (meta?.minRequestIntervalMs ?? 0) >= 5000,
     `${meta?.minRequestIntervalMs} ms`,
   );

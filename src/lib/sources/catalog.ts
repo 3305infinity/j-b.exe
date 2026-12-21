@@ -154,11 +154,17 @@ const ATS: SourceMeta[] = [
      * pages for the India pass, ten more for the general one, and the
      * detail budget on top.
      *
-     * Workday throttles per IP across a window, not per request: a burst
-     * of eight POSTs two seconds apart answered 200 every time, and then
-     * the next request after two full board syncs answered 429 on the
-     * first attempt. It sends no `Retry-After` with the 429, so there is
-     * nothing to respect and the client falls back to exponential backoff.
+     * Workday throttles per tenant across a window, not per request, and
+     * the budget is small. A burst of eight POSTs two seconds apart
+     * answered 200 every time; the next request after two full board
+     * syncs answered 429 on the first attempt. That it is the tenant and
+     * not our address was settled by one run in which Adobe, NVIDIA and
+     * PayPal all answered 429 while Salesforce, Cisco and Mastercard
+     * answered 200 seconds apart — the three that failed were the three
+     * that had been probed most.
+     *
+     * It sends no `Retry-After` with the 429, so there is nothing to
+     * respect and the client falls back to exponential backoff.
      *
      * That backoff works — both pilot boards completed with 200 listings
      * each while retrying — but a board that spends its retries fails the

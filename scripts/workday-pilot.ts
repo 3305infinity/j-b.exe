@@ -1,7 +1,7 @@
 /**
  * Validate and pilot Workday boards.
  *
- *     npm run workday-pilot                      # validate candidates, write nothing
+ *     npm run workday-pilot --all                # check every candidate
  *     npm run workday-pilot -- --ingest adobe,paypal
  *
  * Validation is a real request to the real endpoint. A board is a
@@ -59,15 +59,27 @@ interface Verdict {
   reason: string;
 }
 
-async function validate(): Promise<Verdict[]> {
+/**
+ * Check candidate boards, with a real request each.
+ *
+ * Scoped to the boards actually being worked on, because the check is
+ * not free: Workday's throttle is per tenant and has a small budget, so
+ * validating all six on every run spent requests against four tenants
+ * the run was not going to touch — and then found the two it was going
+ * to touch rate-limited. `--all` asks for the whole table deliberately.
+ */
+async function validate(only?: string[]): Promise<Verdict[]> {
   const http = createHttpClient({
     minIntervalMs: SOURCE_META.workday!.minRequestIntervalMs,
     timeoutMs: 45_000,
   });
 
   const verdicts: Verdict[] = [];
+  const wanted = only?.length
+    ? CANDIDATES.filter((c) => only.includes(c.key))
+    : CANDIDATES;
 
-  for (const candidate of CANDIDATES) {
+  for (const candidate of wanted) {
     const identifier = formatBoardIdentifier(candidate.board);
     const connector = getConnector("workday")!;
 
@@ -153,8 +165,17 @@ async function ingest(keys: string[], verdicts: Verdict[]) {
 }
 
 async function main() {
+  const ingestKeys = flag("ingest");
+  const requested = ingestKeys
+    ? ingestKeys.split(",").map((s) => s.trim()).filter(Boolean)
+    : undefined;
+  const scope = argv.includes("--all") ? undefined : requested;
+
   console.log("Workday board validation\n" + "=".repeat(78));
-  const verdicts = await validate();
+  if (scope) {
+    console.log(`Checking ${scope.join(", ")} only. Pass --all for every candidate.\n`);
+  }
+  const verdicts = await validate(scope);
 
   console.log(
     "company".padEnd(12) + "board".padEnd(42) + "total".padStart(7) + "  india" + "  status",
@@ -171,10 +192,9 @@ async function main() {
     if (!v.ok) console.log(`             reason: ${v.reason}`);
   }
 
-  const ingestKeys = flag("ingest");
-  if (ingestKeys) {
+  if (requested) {
     console.log("\n" + "=".repeat(78) + "\nControlled ingestion\n" + "=".repeat(78));
-    await ingest(ingestKeys.split(",").map((s) => s.trim()).filter(Boolean), verdicts);
+    await ingest(requested, verdicts);
   } else {
     console.log("\nValidation only — nothing written. Pass --ingest <keys> to ingest.");
   }
