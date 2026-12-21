@@ -4,6 +4,7 @@ import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
 
+import { allowedOrigins, isLocalOrigin, selfOriginFrom } from "@/lib/origin";
 import { SITE } from "@/lib/site";
 import { getPrisma } from "@/server/db";
 import { sendEmail } from "@/server/auth/email";
@@ -91,6 +92,36 @@ export const auth = betterAuth({
   appName: SITE.name,
   secret: resolveSecret(),
   baseURL: APP_URL,
+
+  /**
+   * Which origins may post credentials here.
+   *
+   * Better Auth defaults this to `baseURL` alone, which is correct in
+   * production and wrong on a development machine: `baseURL` falls back
+   * to `http://localhost:3000`, so opening the app at `127.0.0.1:3000`
+   * — the same server, by its other name — made every sign-in fail with
+   * `INVALID_ORIGIN`, and so did reaching it from a phone on the LAN
+   * address.
+   *
+   * So outside production the origin the request actually arrived on is
+   * trusted as well, but only when it names this machine or the local
+   * network. In production the list is exactly the configured origins,
+   * unchanged; a deployment that trusted the `Host` header it was handed
+   * would not be checking anything.
+   */
+  trustedOrigins: (request) => {
+    const origins = allowedOrigins();
+    origins.add(APP_URL);
+
+    // Better Auth may evaluate this without a request in hand, in which
+    // case there is no host to read and the configured origins stand.
+    if (!isProduction && request) {
+      const self = selfOriginFrom(request.headers, APP_URL);
+      if (isLocalOrigin(self)) origins.add(self);
+    }
+
+    return [...origins];
+  },
 
   database: prismaAdapter(getPrisma(), { provider: "postgresql" }),
 

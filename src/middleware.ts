@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
 
-import { CROSS_ORIGIN, isAllowedOrigin } from "@/lib/origin";
+import { CROSS_ORIGIN, isAllowedOrigin, selfOriginFrom } from "@/lib/origin";
 
 /**
  * Route protection, first pass.
@@ -46,11 +46,17 @@ export function middleware(request: NextRequest) {
    * defence; this covers the gaps — see `lib/origin`.
    */
   if (
-    !isAllowedOrigin(
-      request.method,
-      request.headers.get("origin"),
+    !isAllowedOrigin(request.method, request.headers.get("origin"), [
+      /*
+       * The host the request actually arrived on, first. `nextUrl.origin`
+       * alone reports the origin the server was configured with, so a
+       * dev server on `localhost:3000` rejected its own requests when the
+       * browser was pointed at `127.0.0.1:3000` or the LAN address.
+       * Both are kept, so nothing that passed before stops passing.
+       */
+      selfOriginFrom(request.headers, request.nextUrl.origin),
       request.nextUrl.origin,
-    )
+    ])
   ) {
     return NextResponse.json(CROSS_ORIGIN, { status: 403 });
   }

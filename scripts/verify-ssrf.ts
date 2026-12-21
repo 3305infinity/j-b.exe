@@ -18,6 +18,7 @@ import http from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 
+import { isAllowedOrigin, selfOriginFrom } from "../src/lib/origin";
 import { assertFetchableUrl, isPublicAddress } from "../src/server/net/ip-rules";
 import { BlockedAddressError, safeFetch } from "../src/server/net/safe-fetch";
 
@@ -273,10 +274,112 @@ async function limits() {
   server.close();
 }
 
+/** Minimal stand-in for the Headers a request carries. */
+function headers(map: Record<string, string>) {
+  return {
+    get: (name: string) => map[name.toLowerCase()] ?? null,
+  };
+}
+
+function origins() {
+  console.log("\nCross-origin writes");
+
+  const NEXT = "http://localhost:3000";
+  const self = (map: Record<string, string>) => selfOriginFrom(headers(map), NEXT);
+
+  /*
+   * The regression this suite exists to pin. Next reports `nextUrl.origin`
+   * as whatever the server was configured with, so a request that really
+   * did arrive at 127.0.0.1 was compared against localhost and refused —
+   * which blocked signing in, voting and applying for anybody not typing
+   * "localhost".
+   */
+  check(
+    "the host actually addressed is the self origin",
+    self({ host: "127.0.0.1:3000" }) === "http://127.0.0.1:3000",
+    self({ host: "127.0.0.1:3000" }),
+  );
+  check(
+    "a LAN address is its own origin too",
+    self({ host: "192.168.1.38:3000" }) === "http://192.168.1.38:3000",
+  );
+  check(
+    "a proxy's forwarded host and scheme win",
+    self({
+      host: "internal:3000",
+      "x-forwarded-host": "app.example.com",
+      "x-forwarded-proto": "https",
+    }) === "https://app.example.com",
+  );
+  check(
+    "only the first entry of a forwarded list is used",
+    self({ "x-forwarded-host": "a.example.com, b.example.com" }) ===
+      "http://a.example.com",
+  );
+  check(
+    "no host header falls back to the framework's origin",
+    self({}) === NEXT,
+  );
+
+  const selves = (host: string) => [self({ host }), NEXT];
+  const env = {} as Record<string, string | undefined>;
+
+  check(
+    "a same-origin POST to 127.0.0.1 is allowed",
+    isAllowedOrigin("POST", "http://127.0.0.1:3000", selves("127.0.0.1:3000"), env),
+  );
+  check(
+    "a same-origin POST to localhost is still allowed",
+    isAllowedOrigin("POST", NEXT, selves("localhost:3000"), env),
+  );
+  check(
+    "a same-origin POST from the LAN address is allowed",
+    isAllowedOrigin(
+      "POST",
+      "http://192.168.1.38:3000",
+      selves("192.168.1.38:3000"),
+      env,
+    ),
+  );
+
+  /*
+   * The defence itself must survive the fix. A browser sets Origin
+   * honestly, so a page on another site cannot make these pass however it
+   * sets Host.
+   */
+  check(
+    "a genuinely cross-site POST is still refused",
+    !isAllowedOrigin("POST", "https://evil.example", selves("127.0.0.1:3000"), env),
+  );
+  check(
+    "a different port is still a different origin",
+    !isAllowedOrigin("POST", "http://127.0.0.1:4000", selves("127.0.0.1:3000"), env),
+  );
+  check(
+    "http is not accepted for an https origin",
+    !isAllowedOrigin("POST", "http://app.example.com", ["https://app.example.com"], env),
+  );
+  check(
+    "a GET is never blocked",
+    isAllowedOrigin("GET", "https://evil.example", selves("127.0.0.1:3000"), env),
+  );
+  check(
+    "a request with no Origin header is allowed through",
+    isAllowedOrigin("POST", null, selves("127.0.0.1:3000"), env),
+  );
+  check(
+    "an extra origin from the environment is honoured",
+    isAllowedOrigin("POST", "https://preview.example", ["http://localhost:3000"], {
+      ALLOWED_ORIGINS: "https://preview.example",
+    }),
+  );
+}
+
 async function main() {
   console.log("SSRF defences");
   addresses();
   urls();
+  origins();
   await liveClient();
   await limits();
 
