@@ -55,7 +55,14 @@
     "verify:highlights": "tsx --conditions=react-server scripts/verify-highlights.ts",
     "verify:engagement": "tsx --conditions=react-server scripts/verify-engagement.ts",
     "github-pilot": "tsx --conditions=react-server scripts/github-pilot.ts",
-    "reconcile:engagement": "tsx --conditions=react-server scripts/reconcile-engagement.ts"
+    "reconcile:engagement": "tsx --conditions=react-server scripts/reconcile-engagement.ts",
+    "github-candidates": "tsx --conditions=react-server scripts/github-candidates.ts",
+    "github-india-audit": "tsx --conditions=react-server scripts/github-india-audit.ts",
+    "github-markdown-pilot": "tsx --conditions=react-server scripts/github-markdown-pilot.ts",
+    "feed-pilot": "tsx --conditions=react-server scripts/feed-pilot.ts",
+    "json-list-pilot": "tsx --conditions=react-server scripts/json-list-pilot.ts",
+    "workday-pilot": "tsx --conditions=react-server scripts/workday-pilot.ts",
+    "verify:workday": "tsx --conditions=react-server scripts/verify-workday.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

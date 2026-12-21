@@ -111,6 +111,54 @@ export const SOURCE_BLOCKERS: Record<string, SourceBlocker> = {
     checkedOn: "2026-12-17",
   },
 
+  zapply: {
+    status: "partnership-required",
+    reason:
+      "The data is good, the repositories are busy — zapplyjobs/Internships-2027 and zapplyjobs/New-Grad-Jobs-2027 both pushed within the hour this was checked — and the terms are what stand in the way. Their LICENSE defers to the README's \"Data & Reuse\" section, which grants free use including commercial, with link-back and credit, and then says: \"Do not resubmit the listings to third-party job aggregators or feeds.\" This product is a job aggregator. Ingesting their rows and republishing them in our catalogue is the thing that sentence refuses, so it stays unread. The restriction is on the compilation, not on the facts: company names and the employers' own posting URLs are not theirs to withhold, and nothing here depends on their file.",
+    implemented: false,
+    nextAction:
+      "Open an issue on zapplyjobs/Internships-2027 asking whether ingesting the listings into an India-first discovery product counts as resubmission under their terms, offering the link-back and credit they ask for on every listing. Their own README invites it: \"Questions or a different use? Open an issue. We say yes more often than not.\"",
+    alternativeRoute:
+      "Their listings link to the employers' own postings, and those employers are reachable through the ATS connectors already running — Greenhouse, Lever, Ashby, SmartRecruiters, Workable and Recruitee. Feeding the company names into the existing board prober reaches the same vacancies from the employers' boards without touching their compilation.",
+    checkedOn: "2026-12-20",
+  },
+
+  vanshlists: {
+    status: "not-implemented",
+    reason:
+      "Nothing is withheld and nothing is blocked: vanshb03/Summer2027-Internships and vanshb03/New-Grad-2027 are MIT-licensed, actively maintained, and publish JSON at the same path and in the same shape as the Simplify lists, which the existing parser reads unchanged. They are not read because of what the file says. Every one of their 3,873 open listings rewrites `url` to a go.vansh.nyc short link — 2,946 and 927 respectively, with no exceptions — so the file carries no employer posting URL at all. A sampled link resolved through two redirects to shopify.com/careers, a careers index rather than the job. Storing those would break the application-URL rung of the dedupe ladder, route every reader's click through a third party, and replace a direct apply route with a worse one. The India-relevance pass separately places 0 of the 3,873 in India.",
+    implemented: false,
+    nextAction:
+      "Nothing to do unless the lists change. Re-read `.github/scripts/listings.json` on either repository and check whether `url` still points at go.vansh.nyc; if it ever carries the employer's posting again, the existing Simplify parser reads this shape as-is and the source becomes a one-line registration.",
+    alternativeRoute:
+      "The same postings are already reachable: these lists cover the same US internship and new-grad territory as the two Simplify lists this project does read, from employer boards the ATS connectors also cover.",
+    checkedOn: "2026-12-20",
+  },
+
+  itjayesh: {
+    status: "not-implemented",
+    reason:
+      "The same failure as vanshlists, in a smaller list. itjayesh/fresher-jobs-india publishes a clean Markdown table the existing parser reads unchanged, and it is India-focused throughout — but every one of its 320 rows links to nextknock.in, the maintainer's own site, with utm_source=github&utm_medium=readme&utm_campaign=fresher-jobs-india appended. A sampled link returned 200 with no redirect at all: it is their job page, not a forwarder to the employer's. So the file carries no employer posting URL to store. The repository had also not been pushed for six weeks when this was checked, against daily pushes on the lists that were accepted.",
+    implemented: false,
+    nextAction:
+      "Nothing to do unless the list changes. Re-read README.md and check whether the Apply column still resolves to nextknock.in; if it ever carries the employer's own posting, this becomes a feed definition in github-lists.ts and nothing more.",
+    alternativeRoute:
+      "The territory is covered: fresherflow and dreamwork are both India-focused, both link to the employer's own posting, and both are read.",
+    checkedOn: "2026-12-21",
+  },
+
+  tivrin: {
+    status: "not-implemented",
+    reason:
+      "Rejected on its data rather than its terms — it is MIT licensed and was pushed the day it was checked. All 310 rows link to tivrin.com and no employer URL appears anywhere in the row; a sampled row reads `| **Kotak Mahindra Bank** | Associate III-Application Developer | Telangana | See listing | Dec 16 | [Apply →](https://tivrin.com/jobs/associate-iii-...) |`, with the pay column printing \"See listing\" rather than a figure. The leading tables are category summaries (Category | Open Roles | Focus), not listings. Storing those links would route every reader through a third party and give the dedupe ladder nothing to match an employer posting on.",
+    implemented: false,
+    nextAction:
+      "Re-read README.md and check whether an employer URL ever appears alongside the tivrin.com one. If it does, this is a feed definition in github-lists.ts, using the same ownHosts exclusion that already keeps lampzi.com and speedyapply.com out of the apply slot.",
+    alternativeRoute:
+      "Same as itjayesh: fresherflow and dreamwork cover India-focused fresher and internship listings with the employer's own apply route.",
+    checkedOn: "2026-12-21",
+  },
+
   hackerearth: {
     status: "partnership-required",
     reason:
@@ -146,7 +194,19 @@ export const SOURCE_BLOCKERS: Record<string, SourceBlocker> = {
       "Ask Unstop in writing for a data agreement or an allowance for an identified client, citing their own robots.txt line and the 403. Do not look for a User-Agent that gets through — that is the one thing their edge rule is there to stop.",
     alternativeRoute:
       "Competitions on Unstop are usually run by colleges and companies who also announce them on their own sites, and those pages carry the same registration link.",
-    checkedOn: "2026-12-17",
+    /*
+     * Re-verified 2026-12-20 against all three opportunity types the
+     * feed-expansion brief named, not just the two checked before:
+     * opportunity=jobs, opportunity=internships and
+     * opportunity=hackathons each return HTTP 403 from CloudFront
+     * (118-byte nginx error body, `x-behaviour: api`). robots.txt still
+     * carries `Allow: /api/public/*`. https://unstop.com/jobs and
+     * /internships both serve 200 and both return the identical
+     * 34,865-byte shell with zero JSON-LD blocks and no __NEXT_DATA__ —
+     * the same client-rendered page, carrying no listings. Nothing has
+     * changed; the status stands.
+     */
+    checkedOn: "2026-12-20",
   },
 
   buddy4study: {

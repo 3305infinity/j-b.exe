@@ -75,6 +75,14 @@ export interface HttpClientOptions {
   bodyTimeoutMs?: number;
   /** Largest body to read. A job board page is nowhere near this. */
   maxBodyBytes?: number;
+  /**
+   * Largest body worth holding for a conditional re-request.
+   *
+   * Well above the biggest list this reads — Simplify's internships file
+   * is 2.8MB — and well below `maxBodyBytes`, so a pathological response
+   * can be read without also being retained.
+   */
+  conditionalMaxBytes?: number;
   headers?: Record<string, string>;
   /** Injected in tests so retry logic can be exercised without real sleeps. */
   fetchImpl?: typeof fetch;
@@ -91,6 +99,40 @@ function isRetryable(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
 }
 
+/**
+ * What a conditional request remembers between calls.
+ *
+ * ## Why this is in memory and not in the database
+ *
+ * A validator is only useful next to the body it validates. `304 Not
+ * Modified` carries no body at all, so a client that remembers the ETag
+ * but not the bytes has learned nothing it can use — it still has to
+ * re-request without the header. Persisting the validator would
+ * therefore mean persisting the response too, and these are 2.8MB JSON
+ * files; that is a cache, with an invalidation story, and it needs a
+ * schema change the brief rules out.
+ *
+ * Holding both in the worker's memory needs neither. A worker lives for
+ * days and syncs every six hours, so the second and subsequent runs get
+ * the benefit; a restart costs one full fetch, which is what happens
+ * today anyway.
+ *
+ * ## Why a 304 may be served from here
+ *
+ * `304` means the representation is byte-identical to the one this
+ * entry was built from. Returning the stored body is therefore not a
+ * guess about freshness — it is what the server just said. That matters
+ * for a very specific reason: the close-missing pass retires listings a
+ * run did not see, so the one thing a conditional request must never do
+ * is turn "unchanged" into "empty". Returning the cached body keeps the
+ * run a complete picture of the list.
+ */
+interface ConditionalEntry {
+  etag: string | null;
+  lastModified: string | null;
+  body: string;
+}
+
 export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const {
     minIntervalMs = 1000,
@@ -98,12 +140,18 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     timeoutMs = 20_000,
     bodyTimeoutMs = Number(process.env.INGESTION_BODY_TIMEOUT_MS ?? 60_000),
     maxBodyBytes = Number(process.env.INGESTION_MAX_BODY_BYTES ?? 25 * 1024 * 1024),
+    conditionalMaxBytes = Number(
+      process.env.INGESTION_CONDITIONAL_MAX_BYTES ?? 8 * 1024 * 1024,
+    ),
     headers = {},
     fetchImpl = fetch,
     onRetry,
   } = options;
 
   const limiter = new RateLimiter(minIntervalMs);
+
+  /** Per-client, so two sources never share or evict each other's entries. */
+  const conditional = new Map<string, ConditionalEntry>();
 
   async function request(url: string, init?: RequestInit): Promise<Response> {
     let lastError: unknown;
@@ -120,18 +168,66 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       external?.addEventListener("abort", onExternalAbort);
 
       try {
+        /*
+         * Only a GET is revalidated.
+         *
+         * The conditional cache is keyed by URL alone, which is sound for
+         * a GET because the URL *is* the request. A POST search is not:
+         * Workday sends the offset and the applied facets in the body, so
+         * every page of a board is the same URL with different content.
+         * Sending `If-None-Match` there would invite a 304 that means
+         * "page 1 is unchanged" in answer to a request for page 7, and
+         * the cached body would be returned as though it were that page.
+         */
+        const cacheable = (init?.method ?? "GET").toUpperCase() === "GET";
+        const remembered = cacheable ? conditional.get(url) : undefined;
+        const validators: Record<string, string> = {};
+        if (remembered?.etag) validators["If-None-Match"] = remembered.etag;
+        else if (remembered?.lastModified) {
+          validators["If-Modified-Since"] = remembered.lastModified;
+        }
+
         const response = await fetchImpl(url, {
           ...init,
           signal: controller.signal,
           headers: {
             "User-Agent": USER_AGENT,
             Accept: "application/json",
+            ...validators,
             ...headers,
             ...(init?.headers as Record<string, string> | undefined),
           },
         });
 
         if (response.ok) return response;
+
+        /*
+         * Not Modified is a success that happens to be in the 3xx range.
+         * It reaches here only when this client sent a validator, which
+         * it does only for a URL it already holds the body of — so the
+         * entry is always present. Returned as a synthetic 200 so every
+         * caller downstream is unaware conditional requests exist.
+         *
+         * Falling through to the error path instead would have turned
+         * "nothing changed" into a failed sync, which is the opposite of
+         * what the server said.
+         */
+        if (response.status === 304) {
+          const cached = conditional.get(url);
+          if (cached) {
+            return new Response(cached.body, {
+              status: 200,
+              headers: { "x-jbf-conditional": "not-modified" },
+            });
+          }
+          // No entry means we sent no validator, so a 304 is the server
+          // misbehaving rather than an answer we can use.
+          throw new HttpError(
+            `HTTP 304 from ${url} without a conditional request`,
+            304,
+            url,
+          );
+        }
 
         // A missing board is a permanent answer, not a transient failure.
         if (response.status === 404) {
@@ -255,14 +351,73 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     return Promise.race([pump, deadline]);
   }
 
+  /**
+   * Read the body, and remember it against its validator.
+   *
+   * Only bodies small enough to be worth holding are kept, and only when
+   * the server offered a validator — without one the entry could never
+   * produce a 304 and would be memory spent for nothing. A body served
+   * *from* the cache is not re-stored: it is already there, and the 304
+   * carried no new validator to update it with.
+   */
+  async function readAndRemember(
+    response: Response,
+    url: string,
+    cacheable = true,
+  ): Promise<string> {
+    const body = await readBody(response, url);
+
+    // A POST reply is one page of a search, not the representation of
+    // this URL, so it is never stored against it.
+    if (!cacheable) return body;
+
+    if (response.headers.get("x-jbf-conditional") === "not-modified") {
+      return body;
+    }
+
+    const etag = response.headers.get("etag");
+    const lastModified = response.headers.get("last-modified");
+    if (!etag && !lastModified) {
+      // Nothing to revalidate with later; drop any entry we held so a
+      // server that stops sending validators does not pin a stale body.
+      conditional.delete(url);
+      return body;
+    }
+
+    if (body.length <= conditionalMaxBytes) {
+      conditional.set(url, { etag, lastModified, body });
+    } else {
+      conditional.delete(url);
+    }
+
+    return body;
+  }
+
   return {
     async getJson<T>(url: string, init?: RequestInit): Promise<T> {
       const response = await request(url, init);
-      return JSON.parse(await readBody(response, url)) as T;
+      return JSON.parse(await readAndRemember(response, url)) as T;
     },
     async getText(url: string, init?: RequestInit): Promise<string> {
       const response = await request(url, init);
-      return readBody(response, url);
+      return readAndRemember(response, url);
+    },
+    async postJson<T>(
+      url: string,
+      body: unknown,
+      init?: RequestInit,
+    ): Promise<T> {
+      const response = await request(url, {
+        ...init,
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          ...(init?.headers as Record<string, string> | undefined),
+        },
+      });
+      return JSON.parse(await readAndRemember(response, url, false)) as T;
     },
   };
 }

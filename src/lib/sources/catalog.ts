@@ -141,6 +141,39 @@ const ATS: SourceMeta[] = [
     docsUrl: "https://developers.ashbyhq.com/reference/postingapioverview",
   },
   {
+    id: "workday",
+    defaultOpportunityType: "FULL_TIME",
+    label: "Workday",
+    kind: "PUBLIC_API",
+    group: "ats",
+    enabledByDefault: true,
+    defaultSyncIntervalMinutes: 360,
+    /*
+     * Much slower than the other ATS connectors, and measured rather than
+     * chosen. A Workday board is many requests rather than one — up to ten
+     * pages for the India pass, ten more for the general one, and the
+     * detail budget on top.
+     *
+     * Workday throttles per IP across a window, not per request: a burst
+     * of eight POSTs two seconds apart answered 200 every time, and then
+     * the next request after two full board syncs answered 429 on the
+     * first attempt. It sends no `Retry-After` with the 429, so there is
+     * nothing to respect and the client falls back to exponential backoff.
+     *
+     * That backoff works — both pilot boards completed with 200 listings
+     * each while retrying — but a board that spends its retries fails the
+     * sync, so the spacing is set wide enough to stay under the limit
+     * rather than to keep recovering from it.
+     */
+    minRequestIntervalMs: 5000,
+    /** Matches the connector's own per-board cap. */
+    defaultMaxItemsPerRun: 200,
+    accessRequirement: null,
+    complianceNote:
+      "Each tenant's public career site, read through the same unauthenticated endpoint the site's own front end calls: POST /wday/cxs/{tenant}/{site}/jobs. No login, no key, no robots-disallowed path. Verified live on 2026-12-21 against six tenants. Boards are validated before being enabled, and the stored apply route is the tenant's own posting page. Workday will not page past 2,000 results, so a board at that ceiling is recorded as truncated rather than claimed complete.",
+    docsUrl: "https://www.workday.com/en-us/products/talent-management/recruiting.html",
+  },
+  {
     id: "workable",
     defaultOpportunityType: "FULL_TIME",
     label: "Workable",
@@ -691,12 +724,17 @@ const PLATFORMS: SourceMeta[] = [
     defaultOpportunityType: "INTERNSHIP",
     group: "platform",
     /*
-     * Off until an operator turns it on. The list is read-ready, but
-     * enabling it adds several thousand listings that are overwhelmingly
-     * US-based, and that is a catalogue decision rather than a technical
-     * one. Nothing about the connector changes when it is flipped.
+     * On since 2026-12-20, by the catalogue owner's decision, with the
+     * cost measured rather than estimated: of 5,153 open listings, the
+     * India-relevance pass places 0 in India and 0 as remote-open-to-
+     * India. Enabling this adds reach at companies whose boards we do
+     * not read, and adds it almost entirely outside India.
+     *
+     * Recorded because the previous note said the opposite and the
+     * reasoning has not changed — only the decision. Turn it back off by
+     * flipping this flag; nothing about the connector changes either way.
      */
-    enabledByDefault: false,
+    enabledByDefault: true,
     /** The maintainers update daily; Simplify's own scrape runs hourly. */
     defaultSyncIntervalMinutes: 360,
     minRequestIntervalMs: 2000,
@@ -718,7 +756,8 @@ const PLATFORMS: SourceMeta[] = [
     kind: "SYNDICATION_FEED",
     defaultOpportunityType: "FULL_TIME",
     group: "platform",
-    enabledByDefault: false,
+    /** On since 2026-12-20. Measured: 1 of 3,048 open listings names India. */
+    enabledByDefault: true,
     defaultSyncIntervalMinutes: 360,
     minRequestIntervalMs: 2000,
     defaultMaxItemsPerRun: 6000,
@@ -726,6 +765,142 @@ const PLATFORMS: SourceMeta[] = [
     complianceNote:
       "Public repository with no LICENSE file and no stated restriction on reuse. Read as a single raw.githubusercontent.com request for the JSON the project publishes, at the documented path. Each listing credits the list and links to the employer's own posting, which is the only apply route stored.",
     docsUrl: "https://github.com/SimplifyJobs/New-Grad-Positions",
+  },
+  {
+    id: "speedyapply",
+    label: "2027 SWE College Jobs (GitHub)",
+    kind: "SYNDICATION_FEED",
+    defaultOpportunityType: "FULL_TIME",
+    group: "platform",
+    enabledByDefault: true,
+    /** The maintainers push several times a day. */
+    defaultSyncIntervalMinutes: 360,
+    minRequestIntervalMs: 2000,
+    /*
+     * Two files, and only the rows naming an Indian location are taken —
+     * 156 of 1,436 international rows at the time of writing. The cap is
+     * headroom over that, not a sample: close-missing can only judge a
+     * listing absent when the run saw the whole picture.
+     */
+    defaultMaxItemsPerRun: 1000,
+    accessRequirement: null,
+    complianceNote:
+      "Public repository with no LICENSE file and no stated restriction on reuse in its README — the same posture as the Simplify lists. Read as two raw.githubusercontent.com requests for the Markdown the project publishes. Only rows that state an Indian location are taken, each credits the list, and the stored apply route is the employer's own posting; the list's own links are never stored as an application URL. Checked 2026-12-20.",
+    docsUrl: "https://github.com/speedyapply/2027-SWE-College-Jobs",
+  },
+  {
+    id: "lampzi",
+    label: "New Grad Jobs India (GitHub)",
+    kind: "SYNDICATION_FEED",
+    defaultOpportunityType: "FULL_TIME",
+    group: "platform",
+    enabledByDefault: true,
+    defaultSyncIntervalMinutes: 360,
+    minRequestIntervalMs: 2000,
+    /** One README carrying roughly 130 India roles. */
+    defaultMaxItemsPerRun: 500,
+    accessRequirement: null,
+    complianceNote:
+      "Public repository with no LICENSE file and no stated restriction on reuse in its README. Read as a single raw.githubusercontent.com request for the README the project publishes. Each listing credits the list; the stored apply route is the employer's own posting, and lampzi.com's own 'save' links are excluded by host so they can never become one. Checked 2026-12-20.",
+    docsUrl: "https://github.com/lampzi/New-Grad-Jobs-India",
+  },
+  {
+    id: "fresherflow",
+    label: "India Jobs and Internships (GitHub)",
+    kind: "SYNDICATION_FEED",
+    defaultOpportunityType: "FULL_TIME",
+    group: "platform",
+    enabledByDefault: true,
+    /** Rebuilt daily by the project's own workflow. */
+    defaultSyncIntervalMinutes: 360,
+    minRequestIntervalMs: 2000,
+    /*
+     * 310 records, of which 145 are open — the rest the list has already
+     * marked closed. The cap is headroom over the whole file rather than
+     * over the open half, because close-missing can only judge a listing
+     * absent when the run saw the whole picture.
+     */
+    defaultMaxItemsPerRun: 500,
+    accessRequirement: null,
+    complianceNote:
+      "Public repository with no LICENSE file and no stated restriction on reuse; its README links data/jobs.json itself as the project's data endpoint, which is the file read here, as a single raw.githubusercontent.com request. The only audited list that states closure: records it marks EXPIRED are skipped rather than ingested as open. Each listing credits the list, and the stored apply route is the employer's own posting. Checked 2026-12-21.",
+    docsUrl: "https://github.com/FresherFlow/India-Jobs-Internships",
+  },
+  {
+    id: "dreamwork",
+    label: "Open Tech Internships 2027 (GitHub)",
+    kind: "SYNDICATION_FEED",
+    defaultOpportunityType: "INTERNSHIP",
+    group: "platform",
+    enabledByDefault: true,
+    defaultSyncIntervalMinutes: 360,
+    minRequestIntervalMs: 2000,
+    /*
+     * The international file carries 1,522 records across 70 countries,
+     * of which 94 state India. The cap covers the whole file because the
+     * India filter runs after the read, not before it.
+     */
+    defaultMaxItemsPerRun: 500,
+    accessRequirement: null,
+    complianceNote:
+      "MIT licensed (Copyright (c) 2026 Dreamwork). Read as a single raw.githubusercontent.com request for data/international-listings.json, which the project publishes alongside the rendered country files. Chosen over international/india.md because each record carries an ISO locationCountryCode the record itself states, where the Markdown file states only which file a row was filed under. Each listing credits the list and the MIT grant; the stored apply route is the employer's own posting. Checked 2026-12-21.",
+    docsUrl: "https://github.com/dreamworkhq/Open-Tech-Internships-2027",
+  },
+  {
+    id: "itjayesh",
+    label: "Fresher Jobs India (GitHub)",
+    kind: "PLACEHOLDER",
+    group: "platform",
+    enabledByDefault: false,
+    defaultSyncIntervalMinutes: 720,
+    minRequestIntervalMs: 3000,
+    accessRequirement:
+      "Nothing to obtain. The repository is public, carries no LICENSE restricting reuse, and publishes a clean Markdown table the existing parser reads unchanged. It is not read because of what the rows link to, not because of any gate.",
+    complianceNote:
+      "Not implemented: the list carries no employer links to ingest. Checked 2026-12-21 — all 320 rows point at nextknock.in with utm_source=github, and a sampled link resolved with no redirect to the maintainer's own job page rather than the employer's posting. Storing those would break the application-URL rung of the dedupe ladder and give the reader a worse apply route than the one we already hold. The repository had also not been pushed for six weeks. Reconsider if the rows ever carry the employer's own URL.",
+    docsUrl: "https://github.com/itjayesh/fresher-jobs-india",
+  },
+  {
+    id: "tivrin",
+    label: "India Fresher Off-Campus Jobs 2026 (GitHub)",
+    kind: "PLACEHOLDER",
+    group: "platform",
+    enabledByDefault: false,
+    defaultSyncIntervalMinutes: 720,
+    minRequestIntervalMs: 3000,
+    accessRequirement:
+      "Nothing to obtain. MIT licensed and actively pushed, so the terms grant everything needed; the obstacle is that the rows carry no employer URL to store.",
+    complianceNote:
+      "Not implemented, for the same reason as itjayesh. Checked 2026-12-21 — all 310 rows point at tivrin.com and no employer URL appears anywhere in the row; the pay column reads \"See listing\" rather than a figure. MIT licensed and actively pushed, so the blocker is the data rather than the terms. Reconsider if the rows ever carry the employer's own URL.",
+    docsUrl: "https://github.com/Tivrin/india-fresher-off-campus-jobs-2026",
+  },
+  {
+    id: "zapply",
+    label: "Zapply internship & new-grad lists (GitHub)",
+    kind: "PLACEHOLDER",
+    group: "platform",
+    enabledByDefault: false,
+    defaultSyncIntervalMinutes: 720,
+    minRequestIntervalMs: 3000,
+    accessRequirement:
+      "Written permission from Zapply. Their README's \"Data & Reuse\" section grants free use including commercial, with link-back and credit, but then says: \"Do not resubmit the listings to third-party job aggregators or feeds.\" This product is a job aggregator, so ingesting and republishing their rows is the thing that sentence refuses. The same section says \"Questions or a different use? Open an issue. We say yes more often than not\" — that is the route, and it has not been taken.",
+    complianceNote:
+      "Not implemented, by choice rather than for want of a parser. Checked 2026-12-20: zapplyjobs/Internships-2027 and zapplyjobs/New-Grad-Jobs-2027 are both active and well maintained, and their data is good. The blocker is a term, not a technical one.",
+    docsUrl: "https://github.com/zapplyjobs/Internships-2027",
+  },
+  {
+    id: "vanshlists",
+    label: "vanshb03 internship & new-grad lists (GitHub)",
+    kind: "PLACEHOLDER",
+    group: "platform",
+    enabledByDefault: false,
+    defaultSyncIntervalMinutes: 720,
+    minRequestIntervalMs: 3000,
+    accessRequirement:
+      "Nothing to obtain. The repositories are MIT-licensed, actively maintained, and publish JSON in the same shape as the Simplify lists at the same path — the access is fine and the schema parses. They are not read because of what the file contains.",
+    complianceNote:
+      "Not implemented, on evidence. Checked 2026-12-20: all 3,873 open listings across vanshb03/Summer2027-Internships and vanshb03/New-Grad-2027 publish `url` as a go.vansh.nyc short link rather than the employer's posting — 2,946 and 927 of each, with no exceptions. A sampled link resolved through two redirects to shopify.com/careers, a careers index rather than the job. Storing those would break the application-URL rung of the dedupe ladder, route every reader's click through a third party, and hand them a worse apply route than the one already held. Separately, the India-relevance pass places 0 of the 3,873 in India. Revisit if the lists ever publish the employer URL.",
+    docsUrl: "https://github.com/vanshb03/Summer2027-Internships",
   },
   {
     id: "internshiptracker",

@@ -49,6 +49,66 @@ const URL_PATTERNS: {
   { sourceId: "smartrecruiters", pattern: /careers\.smartrecruiters\.com\/([a-zA-Z0-9_-]+)/i, group: 1 },
 ];
 
+/**
+ * Workday, whose board is three values rather than one.
+ *
+ * Handled apart from `URL_PATTERNS` because those capture a single group
+ * and a Workday board needs tenant, instance and site. All three are
+ * taken from the URL itself; none is guessed from a company name, which
+ * would be a guess with a 404 at the end of it.
+ *
+ * The locale segment is optional and skipped when present: Workday
+ * publishes both `/Cisco_Careers` and `/en-US/Cisco_Careers`, and the
+ * site is whichever segment is not a locale.
+ *
+ * The site's capitalisation is preserved. `External_Career_Site` and
+ * `external_experienced` are both real, and lower-casing either on the
+ * way through would be inventing a different board.
+ */
+const WORKDAY_HOST = /^(?:https?:\/\/)?([a-z0-9][a-z0-9-]*)\.(wd\d{1,3})\.myworkdayjobs\.com(\/[^\s"'<>]*)?/i;
+/** `en-US`, `en`, `fr-CA` — a locale, not a site. */
+const LOCALE = /^[a-z]{2}(?:-[A-Za-z]{2})?$/;
+
+/**
+ * Workday's other host, which this deliberately does not parse.
+ *
+ * `myworkdaysite.com` puts the tenant in the path after `/recruiting/`
+ * rather than in the hostname — `wd3.myworkdaysite.com/recruiting/acme/AcmeCareers`
+ * — so the host-based rule above cannot produce coordinates for it, and
+ * a rule that tried would read the pod as the tenant. Confirmed live on
+ * 2026-12-21: the host answers (406 at the root, 422 on a cxs path), so
+ * it is a real Workday variant rather than a dead domain.
+ *
+ * It is matched here only so the detector can say "this is Workday and I
+ * cannot address it" instead of silently finding nothing.
+ */
+const WORKDAY_SITE_HOST = /myworkdaysite\.com/i;
+
+export function detectWorkday(url: string): AtsDetection | null {
+  const match = WORKDAY_HOST.exec(url);
+  if (!match) return null;
+
+  const [, tenant, instance, path] = match;
+  if (!tenant || !instance) return null;
+
+  const segments = (path ?? "")
+    .split("/")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  // The site is the first segment that is not a locale. `/job/...` and
+  // anything after it belongs to a posting, not to the board.
+  const site = segments.find((s) => !LOCALE.test(s) && s.toLowerCase() !== "job");
+  if (!site) return null;
+
+  return {
+    sourceId: "workday",
+    boardIdentifier: `${tenant.toLowerCase()}:${instance.toLowerCase()}:${site}`,
+    confidence: 0.95,
+    evidence: `URL matched Workday: tenant "${tenant}", instance "${instance}", site "${site}"`,
+  };
+}
+
 /** Identifiers that are a path segment of the host, not a board name. */
 const RESERVED = new Set([
   "www",
@@ -69,6 +129,21 @@ const RESERVED = new Set([
 
 /** Detect from a URL alone. Cheap, no network. */
 export function detectFromUrl(url: string): AtsDetection | null {
+  /*
+   * Workday first. Its host would not be caught by any rule below, but
+   * ordering it ahead of them also keeps a tenant named "jobs" or
+   * "careers" from being swallowed by a looser pattern later.
+   */
+  const workday = detectWorkday(url);
+  if (workday) return workday;
+
+  /*
+   * Recognised, and deliberately not addressable. Returning null here
+   * rather than falling through stops a `myworkdaysite.com` URL being
+   * matched by a later, looser rule and filed under the wrong ATS.
+   */
+  if (WORKDAY_SITE_HOST.test(url)) return null;
+
   for (const { sourceId, pattern, group } of URL_PATTERNS) {
     const match = pattern.exec(url);
     const identifier = match?.[group];

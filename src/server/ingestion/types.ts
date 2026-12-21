@@ -74,6 +74,23 @@ export interface ConnectorLogger {
 export interface HttpClient {
   getJson<T = unknown>(url: string, init?: RequestInit): Promise<T>;
   getText(url: string, init?: RequestInit): Promise<string>;
+  /**
+   * POST a JSON body and read a JSON reply.
+   *
+   * Added for Workday, whose listing endpoint is a POST search: the page
+   * number, page size and any applied facets travel in the body, so there
+   * is no GET form of the request to make instead.
+   *
+   * Optional so the SSRF-safe client — which is backed by a GET/HEAD-only
+   * `safeFetch` — can continue to satisfy this interface honestly rather
+   * than growing a method it cannot perform. A connector that needs POST
+   * must check for it and say so when it is missing.
+   */
+  postJson?<T = unknown>(
+    url: string,
+    body: unknown,
+    init?: RequestInit,
+  ): Promise<T>;
 }
 
 export interface ConnectorContext {

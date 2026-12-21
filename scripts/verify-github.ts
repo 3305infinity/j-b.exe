@@ -32,12 +32,25 @@ import {
   toJob,
 } from "../src/server/ingestion/connectors/github-jobs";
 import {
+  cellApplyUrl,
+  cellText,
+  externalIdFor,
+  JSON_FEEDS,
+  MARKDOWN_FEEDS,
+  parseFiles,
+  parseRecords,
+  parseTables,
+  stripDecoration,
+} from "../src/server/ingestion/connectors/github-lists";
+import {
   classifyCategory,
   classifyType,
   isValidationFailure,
   normalize,
   type NormalizedJob,
 } from "../src/server/ingestion/normalize";
+import { createHttpClient } from "../src/server/ingestion/http";
+import { repairMojibake } from "../src/server/ingestion/text";
 import { getConnector } from "../src/server/ingestion/registry";
 import type { HttpClient, RawJob } from "../src/server/ingestion/types";
 
@@ -565,6 +578,803 @@ async function licence() {
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/*  The lists that publish Markdown instead of JSON                           */
+/* -------------------------------------------------------------------------- */
+
+/** A speedyapply row, copied from NEW_GRAD_INTL.md rather than invented. */
+const SPEEDY_FIXTURE = [
+  "## Software Engineering",
+  "",
+  "| Company | Position | Location | Posting | Age |",
+  "| --- | --- | --- | --- | --- |",
+  '| <a href="https://www.google.com"><strong>Google</strong></a> | Software Engineer - PhD - Early Career - 2027 | Bengaluru, India | <a href="https://www.google.com/about/careers/applications/jobs/results/123199446065259206"><img src="https://i.imgur.com/JpkfjIq.png" alt="Apply" width="70"/></a> | 5d |',
+  '| <a href="https://www.stripe.com"><strong>Stripe</strong></a> | Backend Engineer | Dublin, Ireland | <a href="https://stripe.com/jobs/listing/backend/1234"><img src="https://i.imgur.com/JpkfjIq.png" alt="Apply" width="70"/></a> | 2d |',
+].join("\n");
+
+/** A lampzi row, likewise copied: emoji marker, two links, employer first. */
+const LAMPZI_FIXTURE = [
+  "| Company | Role | Location | Pay | Posted | Links |",
+  "| --- | --- | --- | --- | --- | --- |",
+  "| **Wipro** | DEVELOPER L2 | Chennai |  | 1d | **[Apply](https://careers.wipro.com/job/Chennai-DEVELOPER-L2-IND-600119/1380884955/)**&nbsp;·&nbsp;[Save](https://lampzi.com/jobs/wipro/developer-l2-vjpuhr?utm_source=github) |",
+  "| 🔥 **PhonePe** | Site Reliability Engineer | Bengaluru |  | 3d | **[Apply](https://jobs.smartrecruiters.com/PHONEPELIMITED/1000000000008916)**&nbsp;·&nbsp;[Save](https://lampzi.com/jobs/phonepe/sre) |",
+].join("\n");
+
+function markdownCells() {
+  section("Reading a rendered table");
+
+  check(
+    "HTML markup is reduced to its text",
+    cellText('<a href="https://x.com"><strong>Google</strong></a>') === "Google",
+    cellText('<a href="https://x.com"><strong>Google</strong></a>'),
+  );
+  check(
+    "Markdown emphasis is reduced to its text",
+    cellText("**Wipro**") === "Wipro",
+  );
+  check(
+    "an image button leaves no caption behind",
+    cellText('<a href="https://x.com/j/1"><img src="i.png" alt="Apply"/></a>') === "",
+    `"${cellText('<a href="https://x.com/j/1"><img src="i.png" alt="Apply"/></a>')}"`,
+  );
+  check(
+    "entities become the characters they stand for",
+    cellText("Research&nbsp;&amp;&nbsp;Development") === "Research & Development",
+  );
+
+  check(
+    "an editorial emoji is not part of the company's name",
+    stripDecoration(cellText("🔥 **PhonePe**")) === "PhonePe",
+    stripDecoration(cellText("🔥 **PhonePe**")),
+  );
+  check(
+    "a name that is only symbols is left alone rather than emptied",
+    stripDecoration("***") === "***",
+  );
+  check(
+    "a legitimate trailing bracket survives",
+    stripDecoration("Acme (India)") === "Acme (India)",
+    stripDecoration("Acme (India)"),
+  );
+
+  /*
+   * The decisive one for this connector. Both lists put their own
+   * "save on our site" link in the same cell as the employer's, and
+   * storing theirs would make the apply button lead to a third party.
+   */
+  const cell =
+    "**[Apply](https://careers.wipro.com/job/x/1)**&nbsp;·&nbsp;[Save](https://lampzi.com/jobs/wipro/x)";
+  check(
+    "the employer's link is taken and the list's own is not",
+    cellApplyUrl(cell, ["lampzi.com"]) === "https://careers.wipro.com/job/x/1",
+    cellApplyUrl(cell, ["lampzi.com"]) ?? "null",
+  );
+  check(
+    "a cell with only the list's own link yields nothing",
+    cellApplyUrl("[Save](https://lampzi.com/jobs/x)", ["lampzi.com"]) === null,
+  );
+  check(
+    "a subdomain of the list's own host is excluded too",
+    cellApplyUrl("[Save](https://go.lampzi.com/x)", ["lampzi.com"]) === null,
+  );
+}
+
+function markdownParsing() {
+  section("Finding the table, and only the right table");
+
+  const speedy = MARKDOWN_FEEDS.speedyapply!;
+  const lampzi = MARKDOWN_FEEDS.lampzi!;
+
+  const s = parseTables(SPEEDY_FIXTURE, speedy);
+  check("the speedyapply header is located by name", s.headersFound === 1);
+  check("both of its data rows are read", s.rows.length === 2, String(s.rows.length));
+  check("the separator row is not a listing", !s.rows.some((r) => /^-+$/.test(r.company)));
+  check(
+    "the employer's posting is the apply URL, not the company's home page",
+    s.rows[0]?.apply ===
+      "https://www.google.com/about/careers/applications/jobs/results/123199446065259206",
+    s.rows[0]?.apply ?? "none",
+  );
+  check("the relative age is captured as stated", s.rows[0]?.age === "5d");
+
+  const l = parseTables(LAMPZI_FIXTURE, lampzi);
+  check("the lampzi header is located despite different column names", l.headersFound === 1);
+  check("its rows are read", l.rows.length === 2, String(l.rows.length));
+  check("and its emoji marker is off the company name", l.rows[1]?.company === "PhonePe", l.rows[1]?.company ?? "none");
+
+  /*
+   * Columns are read by name, so a reordered table must still parse. The
+   * whole reason the parser maps headers instead of counting positions.
+   */
+  const reordered = [
+    "| Location | Company | Age | Position | Posting |",
+    "| --- | --- | --- | --- | --- |",
+    '| Pune, India | <strong>Acme</strong> | 1d | SDE | <a href="https://acme.com/jobs/9">x</a> |',
+  ].join("\n");
+  const r = parseTables(reordered, speedy);
+  check("a reordered table is read by column name", r.rows.length === 1);
+  check("  and the right cell lands in the right field", r.rows[0]?.company === "Acme" && r.rows[0]?.location === "Pune, India", `${r.rows[0]?.company}/${r.rows[0]?.location}`);
+
+  const noTable = parseTables("# Just a readme\n\nNo tables here.\n", speedy);
+  check("a file with no table yields no header and no rows", noTable.headersFound === 0 && noTable.rows.length === 0);
+}
+
+function markdownScope() {
+  section("Only the rows that state India");
+
+  const speedy = MARKDOWN_FEEDS.speedyapply!;
+  const result = parseFiles(
+    [{ path: "NEW_GRAD_INTL.md", markdown: SPEEDY_FIXTURE, employmentType: "Full-time" }],
+    speedy,
+    Number.MAX_SAFE_INTEGER,
+  );
+
+  check("the Bengaluru row is kept", result.jobs.length === 1, String(result.jobs.length));
+  check("  and it is the Google one", result.jobs[0]?.companyName === "Google");
+  check("the Dublin row is not", !result.jobs.some((j) => j.companyName === "Stripe"));
+  check(
+    "the skipped row is reported as out of scope, not as rejected data",
+    result.warnings.some((w) => w.includes("outside this source's scope")),
+  );
+
+  /*
+   * A posting date is never derived from "5d". The list's count is its
+   * own estimate, and an ISO date would present it as the employer's
+   * statement. It belongs in the text, where it is attributed.
+   */
+  check("no posting date is invented from the relative age", result.jobs[0]?.postedAt === undefined);
+  check(
+    "  and the age is recorded as the list's own count",
+    (result.jobs[0]?.descriptionText ?? "").includes("by the list's own count"),
+  );
+  check(
+    "every listing credits the list it came from",
+    (result.jobs[0]?.descriptionText ?? "").includes("github.com/speedyapply"),
+  );
+
+  // Per-file employment type: the same feed publishes both kinds.
+  const asIntern = parseFiles(
+    [{ path: "INTERN_INTL.md", markdown: SPEEDY_FIXTURE, employmentType: "Internship" }],
+    speedy,
+    Number.MAX_SAFE_INTEGER,
+  );
+  check(
+    "the internships file types its rows as internships",
+    asIntern.jobs[0]?.employmentType === "Internship",
+    asIntern.jobs[0]?.employmentType ?? "none",
+  );
+}
+
+function markdownFailures() {
+  section("Failing loudly rather than emptying the source");
+
+  const speedy = MARKDOWN_FEEDS.speedyapply!;
+
+  /*
+   * The failure that matters. An empty success here would let the
+   * close-missing pass retire every listing this source owns, so a
+   * layout change must throw.
+   */
+  let threwOnLayout = false;
+  try {
+    parseFiles(
+      [{ path: "NEW_GRAD_INTL.md", markdown: "# moved\n", employmentType: "Full-time" }],
+      speedy,
+      Number.MAX_SAFE_INTEGER,
+    );
+  } catch {
+    threwOnLayout = true;
+  }
+  check("a file whose layout changed throws instead of returning nothing", threwOnLayout);
+
+  let threwOnNoIndia = false;
+  try {
+    parseFiles(
+      [
+        {
+          path: "NEW_GRAD_INTL.md",
+          markdown: [
+            "| Company | Position | Location | Posting | Age |",
+            "| --- | --- | --- | --- | --- |",
+            '| <strong>Stripe</strong> | SDE | Dublin, Ireland | <a href="https://stripe.com/j/1">x</a> | 2d |',
+          ].join("\n"),
+          employmentType: "Full-time",
+        },
+      ],
+      speedy,
+      Number.MAX_SAFE_INTEGER,
+    );
+  } catch {
+    threwOnNoIndia = true;
+  }
+  check("a run that finds no India rows throws rather than retiring the source", threwOnNoIndia);
+
+  const capped = parseFiles(
+    [{ path: "NEW_GRAD_INTL.md", markdown: SPEEDY_FIXTURE, employmentType: "Full-time" }],
+    speedy,
+    1,
+  );
+  check("the per-run cap is honoured", capped.jobs.length === 1);
+}
+
+function markdownIdentity() {
+  section("Identity: what makes two links the same posting");
+
+  const base = externalIdFor("https://careers.wipro.com/job/Chennai-DEV/1380884955/");
+  check(
+    "the id is the host and path, lower-cased and without a trailing slash",
+    base === "careers.wipro.com/job/chennai-dev/1380884955",
+    base,
+  );
+  check(
+    "the same posting linked with a tracking query keeps one id",
+    externalIdFor("https://careers.wipro.com/job/Chennai-DEV/1380884955/?src=github") === base,
+  );
+  check(
+    "www is not a different posting",
+    externalIdFor("https://www.careers.wipro.com/job/Chennai-DEV/1380884955") === base,
+  );
+  check(
+    "two different postings do not collide",
+    externalIdFor("https://careers.wipro.com/job/a/1") !==
+      externalIdFor("https://careers.wipro.com/job/a/2"),
+  );
+
+  /*
+   * The regression this rule exists for. Measured on the live lists:
+   * eleven Stripe jobs, three Jump Trading jobs and every PyjamaHR role
+   * shared one path and differed only in the query, so a path-only id
+   * stored the first and discarded the rest as duplicates.
+   */
+  check(
+    "a job id carried in the query makes two postings, not one",
+    externalIdFor("https://stripe.com/jobs/search?gh_jid=8130876") !==
+      externalIdFor("https://stripe.com/jobs/search?gh_jid=8202299"),
+  );
+  check(
+    "PyjamaHR roles, whose identity is entirely in the query, stay distinct",
+    externalIdFor("https://app.pyjamahr.com/careers?company=A&job_id=444396") !==
+      externalIdFor("https://app.pyjamahr.com/careers?company=A&job_id=444397"),
+  );
+  check(
+    "a job id carried in the fragment makes two postings, not one",
+    externalIdFor("https://careers.oracle.com/jobs/#en/sites/jobsearch/job/353648") !==
+      externalIdFor("https://careers.oracle.com/jobs/#en/sites/jobsearch/job/353649"),
+  );
+  check(
+    "the same parameters in a different order are one identity",
+    externalIdFor("https://x.com/j?b=2&a=1") === externalIdFor("https://x.com/j?a=1&b=2"),
+  );
+  check(
+    "a referral credit beside a real job id does not split the posting",
+    externalIdFor("https://boards.greenhouse.io/a/jobs/7?gh_jid=7&gh_src=abc") ===
+      externalIdFor("https://boards.greenhouse.io/a/jobs/7?gh_jid=7"),
+  );
+
+  /*
+   * The stored application URL keeps its query even though the id drops
+   * it — `gh_jid` and `opportunityId` are load-bearing when a human
+   * actually follows the link.
+   */
+  const speedy = MARKDOWN_FEEDS.speedyapply!;
+  const withQuery = parseTables(
+    [
+      "| Company | Position | Location | Posting | Age |",
+      "| --- | --- | --- | --- | --- |",
+      '| <strong>Acme</strong> | SDE | Pune, India | <a href="https://boards.greenhouse.io/acme/jobs/7?gh_jid=7">x</a> | 1d |',
+    ].join("\n"),
+    speedy,
+  );
+  check(
+    "the apply URL keeps the parameters the employer needs",
+    withQuery.rows[0]?.apply.includes("gh_jid=7") === true,
+    withQuery.rows[0]?.apply ?? "none",
+  );
+}
+
+function markdownRegistration() {
+  section("Registration of the new sources, and of the rejected ones");
+
+  for (const id of ["speedyapply", "lampzi"]) {
+    const meta = SOURCE_META[id];
+    check(`${id} is in the catalog`, meta !== undefined);
+    check(`  ${id} is not a placeholder`, meta?.kind !== "PLACEHOLDER");
+    check(`  ${id} has a connector`, getConnector(id) !== undefined);
+    check(
+      `  ${id} states no access requirement, because it has none`,
+      meta?.accessRequirement === null,
+    );
+    check(
+      `  ${id} records the date its terms were read`,
+      (meta?.complianceNote ?? "").includes("2026-12-20"),
+    );
+  }
+
+  const speedyConnector = getConnector("speedyapply")!;
+  check(
+    "speedyapply accepts only its own board",
+    speedyConnector.validateBoard("intl").ok && !speedyConnector.validateBoard("usa").ok,
+  );
+
+  /*
+   * The two that were assessed and rejected. Both must stay registered
+   * with their reason, because a rejection that leaves no trace gets
+   * re-litigated by the next person to read the brief.
+   */
+  for (const id of ["zapply", "vanshlists"]) {
+    const meta = SOURCE_META[id];
+    const blocker = SOURCE_BLOCKERS[id];
+    check(`${id} is registered as a placeholder`, meta?.kind === "PLACEHOLDER");
+    check(`  ${id} is not enabled`, meta?.enabledByDefault === false);
+    check(`  ${id} has a dated blocker entry`, blocker?.checkedOn === "2026-12-20", blocker?.checkedOn);
+    check(`  ${id} is not claimed to be implemented`, blocker?.implemented === false);
+    check(`  ${id} offers a route to the same opportunities`, (blocker?.alternativeRoute ?? "").length > 0);
+  }
+
+  check(
+    "zapply's own words are quoted, not paraphrased",
+    (SOURCE_BLOCKERS.zapply?.reason ?? "").includes(
+      "Do not resubmit the listings to third-party job aggregators or feeds",
+    ),
+  );
+  check(
+    "vanshlists records the measurement that decided it",
+    (SOURCE_BLOCKERS.vanshlists?.reason ?? "").includes("go.vansh.nyc"),
+  );
+  check(
+    "and is recorded as unimplemented rather than blocked — nothing is withheld",
+    SOURCE_BLOCKERS.vanshlists?.status === "not-implemented",
+  );
+
+  // No candidate's data URL may be wired in while it is rejected.
+  const wired = JSON.stringify([SOURCE_CATALOG, SOURCE_BLOCKERS]);
+  check(
+    "no raw data URL for a rejected list is wired into the catalog",
+    !wired.includes("raw.githubusercontent.com/vanshb03") &&
+      !wired.includes("raw.githubusercontent.com/zapplyjobs"),
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Conditional requests                                                      */
+/* -------------------------------------------------------------------------- */
+
+async function conditionalRequests() {
+  section("Not Modified is unchanged, not a failure");
+
+  const LIST = JSON.stringify([
+    {
+      id: "a",
+      title: "SWE Intern",
+      company_name: "Acme",
+      url: "https://acme.com/jobs/1",
+      active: true,
+      is_visible: true,
+      locations: ["Pune, India"],
+    },
+  ]);
+
+  let calls = 0;
+  let sawIfNoneMatch: string | null = null;
+
+  const serverFetch: typeof fetch = async (_url, init) => {
+    calls++;
+    const headers = new Headers(init?.headers as HeadersInit);
+    const inm = headers.get("If-None-Match");
+    if (calls > 1) sawIfNoneMatch = inm;
+
+    if (inm === '"v1"') {
+      return new Response(null, { status: 304 });
+    }
+    return new Response(LIST, {
+      status: 200,
+      headers: { ETag: '"v1"' },
+    });
+  };
+
+  const http = createHttpClient({ minIntervalMs: 0, fetchImpl: serverFetch });
+  const url = "https://raw.githubusercontent.com/x/y/list.json";
+
+  const first = await http.getJson<unknown[]>(url);
+  check("the first request fetches the list", Array.isArray(first) && first.length === 1);
+
+  const second = await http.getJson<unknown[]>(url);
+  check("the second request sends the ETag it was given", sawIfNoneMatch === '"v1"', String(sawIfNoneMatch));
+  check("the server answered 304", calls === 2);
+
+  /*
+   * The whole point. A 304 that surfaced as a failure, or as an empty
+   * list, would let close-missing retire every listing the source owns.
+   */
+  check(
+    "a 304 returns the unchanged list rather than failing",
+    Array.isArray(second) && second.length === 1,
+    Array.isArray(second) ? `${second.length} item(s)` : "not an array",
+  );
+  check(
+    "and the parser sees the same listing both times",
+    JSON.stringify(first) === JSON.stringify(second),
+  );
+
+  // A server that stops offering a validator must not pin the old body.
+  let bodyNow = JSON.stringify([{ id: "b" }]);
+  const noValidator: typeof fetch = async () =>
+    new Response(bodyNow, { status: 200 });
+  const http2 = createHttpClient({ minIntervalMs: 0, fetchImpl: noValidator });
+  await http2.getJson(url);
+  bodyNow = JSON.stringify([{ id: "c" }]);
+  const fresh = await http2.getJson<{ id: string }[]>(url);
+  check(
+    "a response with no ETag is never served from memory",
+    fresh[0]?.id === "c",
+    fresh[0]?.id ?? "none",
+  );
+
+  // A 304 with nothing cached is the server misbehaving, not an answer.
+  const bogus: typeof fetch = async () => new Response(null, { status: 304 });
+  const http3 = createHttpClient({
+    minIntervalMs: 0,
+    maxRetries: 0,
+    fetchImpl: bogus,
+  });
+  let threw = false;
+  try {
+    await http3.getJson(url);
+  } catch {
+    threw = true;
+  }
+  check("an unsolicited 304 is an error, not an empty list", threw);
+}
+
+/* ===================== the two lists that publish JSON ================= */
+
+/** A FresherFlow record, copied from the live file rather than invented. */
+function ffRecord(over: Record<string, unknown> = {}) {
+  return {
+    company: "Microsoft",
+    title: "Software Engineer I (Fresher)",
+    type: "JOB",
+    status: "PUBLISHED",
+    locations: ["Hyderabad"],
+    workMode: "ONSITE",
+    applyLink: "https://apply.careers.microsoft.com/careers/job/1970393556957951",
+    dateAdded: "2026-09-09",
+    tags: ["FAANG"],
+    notesHighlights: "Entry level software engineering, Hyderabad.",
+    id: "job_2o5ytv",
+    allowedPassoutYears: [2027],
+    experienceMin: 0,
+    experienceMax: 1,
+    ...over,
+  };
+}
+
+/** A Dreamwork record, likewise. */
+function dwRecord(over: Record<string, unknown> = {}) {
+  return {
+    id: "712522f1-c82a-4911-9b5e-7be80d0da011",
+    title: "Graphic Design Intern",
+    company: "Fruitbowl Digital",
+    companyDomain: "fruitbowl.digital",
+    location: "Mumbai, Maharashtra, India",
+    locationCountryCode: "IN",
+    remoteType: "onsite",
+    globalRemote: false,
+    postedAt: "2026-12-19T21:21:43.000Z",
+    url: "https://app.pyjamahr.com/careers?company=FruitbowlDigital&job_id=444396",
+    ...over,
+  };
+}
+
+const ffFeed = () => JSON_FEEDS.fresherflow!;
+const dwFeed = () => JSON_FEEDS.dreamwork!;
+const ffBody = (jobs: unknown[]) => JSON.stringify({ jobs });
+const dwBody = (listings: unknown[]) => JSON.stringify({ listings });
+
+function jsonReading() {
+  section("JSON lists: reading a record");
+
+  const result = parseRecords(ffBody([ffRecord()]), ffFeed(), 10);
+  const job = result.jobs[0]!;
+  check("a published record becomes one job", result.jobs.length === 1);
+  check("the company is read", job.companyName === "Microsoft", job.companyName);
+  check("the location is the first one listed", job.location === "Hyderabad", job.location ?? "none");
+  check(
+    "the apply URL is the employer's, with its parameters intact",
+    job.applicationUrl === "https://apply.careers.microsoft.com/careers/job/1970393556957951",
+    job.applicationUrl ?? "none",
+  );
+  check(
+    "a record typed INTERNSHIP overrides the feed's default",
+    parseRecords(ffBody([ffRecord({ type: "INTERNSHIP" })]), ffFeed(), 10).jobs[0]
+      ?.employmentType === "Internship",
+  );
+  check(
+    "a record typed JOB takes the feed's default",
+    job.employmentType === "Full-time",
+    job.employmentType ?? "none",
+  );
+  check(
+    "the eligibility the list states is written into the description",
+    job.descriptionText?.includes("Graduating years the list states as eligible: 2027") === true,
+  );
+  check(
+    "the experience band the list states is written down",
+    job.descriptionText?.includes("Experience, as listed: 0–1 years") === true,
+  );
+  check(
+    "the list is credited",
+    job.descriptionText?.includes("FresherFlow") === true,
+  );
+
+  /*
+   * `dateAdded` is when this list indexed the role. Treating it as the
+   * employer's posting date would make every backfilled row look freshly
+   * posted, so it is recorded as what it is and nothing more.
+   */
+  check(
+    "the list's own indexing date never becomes a posting date",
+    job.postedAt === undefined && job.descriptionText?.includes("Added to this list on 2026-09-09") === true,
+    job.postedAt ?? "unset",
+  );
+  check(
+    "a stated postedAt is used",
+    parseRecords(ffBody([ffRecord({ postedAt: "2026-12-01T00:00:00.000Z" })]), ffFeed(), 10)
+      .jobs[0]?.postedAt === "2026-12-01T00:00:00.000Z",
+  );
+  check(
+    "an unparseable postedAt is left unset rather than guessed",
+    parseRecords(ffBody([ffRecord({ postedAt: "soon" })]), ffFeed(), 10).jobs[0]
+      ?.postedAt === undefined,
+  );
+
+  const dw = parseRecords(dwBody([dwRecord()]), dwFeed(), 10).jobs[0]!;
+  check(
+    "a Dreamwork record becomes a job with its query-borne id intact",
+    dw.applicationUrl?.includes("job_id=444396") === true,
+    dw.applicationUrl ?? "none",
+  );
+  check("Dreamwork records default to Internship", dw.employmentType === "Internship");
+  check(
+    "a stated ISO timestamp is carried through",
+    dw.postedAt === "2026-12-19T21:21:43.000Z",
+    dw.postedAt ?? "none",
+  );
+}
+
+function jsonClosed() {
+  section("JSON lists: closed roles are never ingested as open");
+
+  const mixed = parseRecords(
+    ffBody([ffRecord(), ffRecord({ status: "EXPIRED", applyLink: "https://e.com/2" })]),
+    ffFeed(),
+    10,
+  );
+  check("an EXPIRED record yields no job", mixed.jobs.length === 1);
+  check(
+    "the number closed is reported rather than swallowed",
+    mixed.warnings.some((w) => /1 record\(s\) the list marks as closed/.test(w)),
+    mixed.warnings.join(" | "),
+  );
+  check(
+    "any status that is not PUBLISHED is treated as closed",
+    parseRecords(ffBody([ffRecord({ status: "DRAFT" }), ffRecord({ applyLink: "https://e.com/3" })]), ffFeed(), 10)
+      .jobs.length === 1,
+  );
+  /*
+   * A closed record being absent from the run is what lets the pipeline's
+   * close-missing pass retire one we stored while it was still open.
+   */
+  check(
+    "a closed record's id is absent from the run, so close-missing can retire it",
+    !mixed.jobs.some((j) => j.externalId.includes("e.com/2")),
+  );
+}
+
+function jsonScope() {
+  section("JSON lists: India is read off the record, not the repository");
+
+  check(
+    "a record with no Indian location is outside scope even in an India-focused list",
+    parseRecords(
+      ffBody([ffRecord(), ffRecord({ locations: ["Berlin"], applyLink: "https://e.com/de" })]),
+      ffFeed(),
+      10,
+    ).jobs.length === 1,
+  );
+  /*
+   * 27 of FresherFlow's open roles state only "Remote". The list is
+   * India-focused and they are very probably Indian, but the record does
+   * not say so, and the brief is explicit that a listing's presence in an
+   * India-focused repository is not evidence about the job. So they are
+   * out of scope rather than assumed.
+   */
+  check(
+    'a bare "Remote" is unknown, not India',
+    parseRecords(
+      ffBody([
+        ffRecord(),
+        ffRecord({
+          locations: ["Remote"],
+          workMode: "REMOTE",
+          applyLink: "https://e.com/remote",
+        }),
+      ]),
+      ffFeed(),
+      10,
+    ).jobs.length === 1,
+  );
+  check(
+    "a stated ISO country code places the record",
+    parseRecords(dwBody([dwRecord()]), dwFeed(), 10).jobs.length === 1,
+  );
+  check(
+    "a record stating a non-Indian country is excluded",
+    parseRecords(
+      dwBody([
+        dwRecord(),
+        dwRecord({ locationCountryCode: "SG", location: "Singapore", url: "https://e.com/sg" }),
+      ]),
+      dwFeed(),
+      10,
+    ).jobs.length === 1,
+  );
+  check(
+    "a role the list marks open worldwide is in scope",
+    parseRecords(
+      dwBody([
+        dwRecord({
+          locationCountryCode: "US",
+          location: "Remote",
+          globalRemote: true,
+          url: "https://e.com/gr",
+        }),
+      ]),
+      dwFeed(),
+      10,
+    ).jobs.length === 1,
+  );
+  check(
+    "a record with no location at all is counted as unknown, not Indian",
+    (() => {
+      const r = parseRecords(
+        dwBody([
+          dwRecord(),
+          dwRecord({ locationCountryCode: "", location: "", url: "https://e.com/u" }),
+        ]),
+        dwFeed(),
+        10,
+      );
+      return (
+        r.jobs.length === 1 &&
+        r.warnings.some((w) => /stated no location at all/.test(w))
+      );
+    })(),
+  );
+}
+
+function jsonFailures() {
+  section("JSON lists: an unreadable file is a failure, not an empty list");
+
+  const threw = (fn: () => unknown): boolean => {
+    try {
+      fn();
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  check("invalid JSON throws", threw(() => parseRecords("{oops", ffFeed(), 10)));
+  check(
+    "a file with no records where they are expected throws",
+    threw(() => parseRecords(JSON.stringify({ somethingElse: [] }), ffFeed(), 10)),
+  );
+  check(
+    "records that are all out of scope throw rather than report an empty list",
+    threw(() =>
+      parseRecords(ffBody([ffRecord({ locations: ["Berlin"] })]), ffFeed(), 10),
+    ),
+  );
+  check(
+    "records that are all closed throw rather than report an empty list",
+    threw(() => parseRecords(ffBody([ffRecord({ status: "EXPIRED" })]), ffFeed(), 10)),
+  );
+  check(
+    "a record missing its apply link is rejected, not stored without one",
+    (() => {
+      const r = parseRecords(
+        ffBody([ffRecord(), ffRecord({ applyLink: "", title: "No link" })]),
+        ffFeed(),
+        10,
+      );
+      return r.jobs.length === 1 && r.warnings.some((w) => /usable employer link/.test(w));
+    })(),
+  );
+  check(
+    "the limit is honoured",
+    parseRecords(
+      ffBody([ffRecord(), ffRecord({ applyLink: "https://e.com/x" })]),
+      ffFeed(),
+      1,
+    ).jobs.length === 1,
+  );
+}
+
+function mojibake() {
+  section("Pay figures that arrived double-encoded");
+
+  check(
+    "cp1252-mangled UTF-8 is put back",
+    repairMojibake("â‚¹25,000") === "₹25,000",
+    repairMojibake("â‚¹25,000"),
+  );
+  check(
+    "a range is repaired throughout",
+    repairMojibake("â‚¹3.5L - â‚¹12L") === "₹3.5L - ₹12L",
+  );
+  check("correct text is left alone", repairMojibake("₹25,000") === "₹25,000");
+  check("plain ASCII is left alone", repairMojibake("Microsoft") === "Microsoft");
+  check(
+    "genuine accented text is not mistaken for mojibake",
+    repairMojibake("naïve") === "naïve" && repairMojibake("Zoë Ltd") === "Zoë Ltd",
+  );
+  check(
+    "a repaired pay figure reaches the description",
+    parseRecords(
+      ffBody([ffRecord({ salaryRange: "â‚¹25,000", salaryPeriod: "MONTHLY" })]),
+      ffFeed(),
+      10,
+    ).jobs[0]?.descriptionText?.includes("Pay, as listed: ₹25,000 (monthly)") === true,
+  );
+}
+
+function jsonRegistration() {
+  section("JSON lists: catalogue and registry");
+
+  for (const id of ["fresherflow", "dreamwork"]) {
+    const meta = SOURCE_META[id];
+    check(`${id} is in the catalogue`, Boolean(meta));
+    check(`${id} is enabled by default`, meta?.enabledByDefault === true);
+    check(
+      `${id} states how it complies`,
+      (meta?.complianceNote?.length ?? 0) > 80,
+    );
+    check(
+      `${id} has a real connector, not a placeholder`,
+      getConnector(id)?.meta.id === id,
+    );
+    check(
+      `${id} accepts only its own board`,
+      getConnector(id)?.validateBoard("india").ok === true &&
+        getConnector(id)?.validateBoard("nope").ok === false,
+    );
+  }
+
+  for (const id of ["itjayesh", "tivrin"]) {
+    check(`${id} is recorded as not implemented`, SOURCE_META[id]?.kind === "PLACEHOLDER");
+    check(`${id} is not enabled`, SOURCE_META[id]?.enabledByDefault === false);
+    const blocker = SOURCE_BLOCKERS[id];
+    check(`${id} says why, in the blockers file`, Boolean(blocker));
+    check(
+      `${id} names what would change the decision`,
+      (blocker?.nextAction?.length ?? 0) > 40,
+    );
+    check(
+      `${id} was checked on a stated date`,
+      /^\d{4}-\d{2}-\d{2}$/.test(blocker?.checkedOn ?? ""),
+      blocker?.checkedOn ?? "none",
+    );
+  }
+
+  check(
+    "every list the catalogue enables has a connector registered",
+    ["speedyapply", "lampzi", "fresherflow", "dreamwork"].every(
+      (id) => getConnector(id)?.meta.id === id,
+    ),
+  );
+}
+
 async function main() {
   console.log("GitHub-hosted opportunity lists\n");
 
@@ -579,6 +1389,21 @@ async function main() {
   duplicates();
   registration();
   await licence();
+
+  markdownCells();
+  markdownParsing();
+  markdownScope();
+  markdownFailures();
+  markdownIdentity();
+  markdownRegistration();
+
+  jsonReading();
+  jsonClosed();
+  jsonScope();
+  jsonFailures();
+  mojibake();
+  jsonRegistration();
+  await conditionalRequests();
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;

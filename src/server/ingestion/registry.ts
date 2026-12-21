@@ -18,6 +18,12 @@ import {
   simplifyInternshipsConnector,
   simplifyNewGradConnector,
 } from "@/server/ingestion/connectors/github-jobs";
+import {
+  dreamworkConnector,
+  fresherFlowConnector,
+  lampziConnector,
+  speedyApplyConnector,
+} from "@/server/ingestion/connectors/github-lists";
 import { hackClubConnector } from "@/server/ingestion/connectors/hackclub";
 import { nspConnector } from "@/server/ingestion/connectors/nsp";
 import { remoteOkConnector } from "@/server/ingestion/connectors/remoteok";
@@ -25,6 +31,7 @@ import { placeholderConnectors } from "@/server/ingestion/connectors/placeholder
 import { recruiteeConnector } from "@/server/ingestion/connectors/recruitee";
 import { smartRecruitersConnector } from "@/server/ingestion/connectors/smartrecruiters";
 import { workableConnector } from "@/server/ingestion/connectors/workable";
+import { workdayConnector } from "@/server/ingestion/connectors/workday";
 import { redditDiscoveryConnector } from "@/server/ingestion/discovery/reddit";
 import { serpApiDiscoveryConnector } from "@/server/ingestion/discovery/serpapi";
 import type { JobConnector } from "@/server/ingestion/types";
@@ -76,12 +83,21 @@ const IMPLEMENTED: JobConnector[] = [
   // overlap together instead of doubling it.
   simplifyInternshipsConnector,
   simplifyNewGradConnector,
+  // The same idea where the list publishes no JSON. Added for India
+  // coverage specifically: the two Simplify lists carry 8,201 open
+  // listings and one that names India, while these two carry roughly 286
+  // India rows between them. Only those rows are taken.
+  speedyApplyConnector,
+  lampziConnector,
+  fresherFlowConnector,
+  dreamworkConnector,
   jobicyConnector,
   arbeitnowConnector,
   hnHiringConnector,
   leverConnector,
   ashbyConnector,
   workableConnector,
+  workdayConnector,
   recruiteeConnector,
   smartRecruitersConnector,
   // Employers who run hiring on their own site rather than an ATS. One
