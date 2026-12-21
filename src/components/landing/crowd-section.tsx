@@ -222,6 +222,16 @@ export function CrowdBand() {
       */}
       <CrowdCanvas
         onReady={setReady}
+        /*
+          Tighter than the 72 the canvas defaults to, which left long
+          empty stretches of pavement between clusters — a few people
+          out for a walk rather than a crowd. The count is derived from
+          the canvas width, so this is a density, not a number: it holds
+          on a phone and on a wide monitor alike. Not lower than this;
+          the figures already overlap, and closing the gaps completely
+          turns the band into a single black mass instead of people.
+        */
+        spacing={46}
         className={cn(
           "mask-rise absolute bottom-0 h-full w-full transition-opacity duration-700",
           // Faded in rather than snapped in, so the crowd arrives instead

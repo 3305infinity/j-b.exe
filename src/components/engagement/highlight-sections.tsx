@@ -105,7 +105,18 @@ export function useHighlights(preview = false) {
  * the same height with its controls on a common baseline, however much or
  * little the listing itself has to say.
  */
-function HighlightJobCard({ card }: { card: HighlightCard }) {
+function HighlightJobCard({
+  card,
+  trimProse = false,
+}: {
+  card: HighlightCard;
+  /**
+   * Passed straight through to the listing. This shell's own padding is
+   * never touched: the card is meant to look the same everywhere, and
+   * the only thing that changes is how much of a long sentence fits.
+   */
+  trimProse?: boolean;
+}) {
   const initial: VoteState = {
     up: card.engagement.up,
     down: card.engagement.down,
@@ -121,12 +132,45 @@ function HighlightJobCard({ card }: { card: HighlightCard }) {
         />
       )}
 
-      <JobCard
-        job={card}
-        className="rounded-none border-0 bg-transparent hover:bg-transparent"
-      />
+      {/*
+        The one region allowed to overflow.
 
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line/70 px-4 py-3 sm:px-5">
+        Carousel slides are all given the same fixed height, tuned to the
+        shorter shelf, so two shelves on a page match. A listing with more
+        to say than that height therefore has to go somewhere, and the
+        answer is not "get clipped": clipping the bottom of a job card
+        removes its Apply button, which is the one thing the card exists
+        for. So the listing scrolls and the labels above and the
+        engagement row below stay pinned, which keeps every control
+        reachable at any card height.
+
+        `min-h-0` is what actually permits it — a flex child refuses to
+        shrink past its content without it, and the region would push the
+        card past its fixed height instead of scrolling.
+      */}
+      <div className="scrollbar-none flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <JobCard
+          job={card}
+          trimProse={trimProse}
+          /*
+            `my-auto` centres a listing that is shorter than the slide.
+            Every slide is the same fixed height, so a compact hackathon
+            card left ~200px of blank card under its buttons; centred,
+            the leftover splits above and below and reads as margin
+            rather than as something missing.
+
+            `my-auto` rather than `items-center` on the parent: a centred
+            flex item that outgrows a scroll container has its top cut
+            off and cannot be scrolled back to, which is a real bug and
+            not a cosmetic one. Auto margins degrade correctly — once the
+            content is taller than the box the margins collapse to zero
+            and it simply scrolls.
+          */
+          className="my-auto rounded-none border-0 bg-transparent hover:bg-transparent"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 px-4 py-3 sm:px-5">
         <EngagementStats engagement={card.engagement} />
         <VoteButtons opportunityId={card.id} initial={initial} />
       </div>
@@ -189,7 +233,13 @@ export function HighlightSection({
           slides={section.items.map((card) => ({
             id: card.id,
             label: card.title,
-            content: <HighlightJobCard card={card} />,
+            /*
+              Only in the carousel. On a page the reader scrolls there is
+              no cost to a listing that says more; here every slide gets
+              one shared height, so a single wordy listing decides how
+              tall twelve cards are.
+            */
+            content: <HighlightJobCard card={card} trimProse />,
           }))}
         />
       ) : (

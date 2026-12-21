@@ -57,6 +57,7 @@ function Meta({
 export function JobCard({
   job,
   className,
+  trimProse = false,
 }: {
   job: JobCardData;
   /**
@@ -69,6 +70,34 @@ export function JobCard({
    * source order. Nothing else about the card changes.
    */
   className?: string;
+  /**
+   * Caps the three rows an employer can write a paragraph into: the pay
+   * sentence, the eligibility note, and the skills list.
+   *
+   * ## Why only the text, and not the card
+   *
+   * The carousel gives every slide one fixed height, set by the tallest
+   * card in either shelf. One Skydio internship was 465px against about
+   * 290px for everything else, entirely because it had a three-line
+   * compensation sentence and a paragraph of eligibility — one listing
+   * setting the height of twelve cards.
+   *
+   * Squeezing the card itself — smaller padding, tighter gaps, a smaller
+   * org mark — was tried and rejected: it changes how every card looks
+   * in order to fix what one card says. Trimming the prose fixes the
+   * cause. The card's padding, its gaps, its mark and its type sizes are
+   * exactly the same here as on Explore; only the long sentences are
+   * shorter.
+   *
+   * ## What a reader loses, and does not
+   *
+   * Nothing is hidden: a clamped line shows its ellipsis, the skills
+   * list shows how many more there are, and `title` carries the full
+   * text for a hover or a screen reader. No row is dropped, so a stated
+   * requirement never reads as unstated. `View details` is on the same
+   * card and the detail page is untouched.
+   */
+  trimProse?: boolean;
 }) {
   const { isSaved, toggleSaved } = useSaved();
   const { track, byOpportunity } = useApplications();
@@ -76,6 +105,9 @@ export function JobCard({
   const { toast } = useToast();
 
   const [busy, setBusy] = React.useState<"save" | "track" | null>(null);
+
+  /** How many skill chips the card previews before the "+N" count. */
+  const skillsShown = trimProse ? 4 : 6;
 
   const meta = TYPE_META[toTypeKey(job.type)];
   const Icon = meta?.icon;
@@ -149,8 +181,18 @@ export function JobCard({
         <OrgMark mark={job.companyMark} className="size-12 shrink-0 text-[14px]" />
 
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-            <div className="min-w-0">
+          {/*
+            Not `flex-wrap`. Wrapping is decided from each item's content
+            size, before any shrinking, so a long title pushed the save
+            button onto a row of its own however small `min-w-0` let the
+            title get — a stray bookmark floating under the company name,
+            and a wasted row on exactly the cards that could least afford
+            one. `min-w-0 flex-1` on the text and `shrink-0` on the
+            button keeps the button in the corner and lets the title wrap
+            inside its own column, which is where it should wrap.
+          */}
+          <div className="flex items-start justify-between gap-x-3">
+            <div className="min-w-0 flex-1">
               {/*
                 `dir="auto"` so a title in a right-to-left script renders in
                 its own direction. The browser decides from the first strong
@@ -181,7 +223,7 @@ export function JobCard({
               aria-pressed={saved}
               aria-label={saved ? "Remove from saved" : "Save opportunity"}
               className={cn(
-                "relative z-10 rounded-lg border border-line p-2 transition-colors disabled:opacity-50",
+                "relative z-10 shrink-0 rounded-lg border border-line p-2 transition-colors disabled:opacity-50",
                 saved
                   ? "border-brand/40 bg-brand/15 text-brand-sky"
                   : "text-muted-2 hover:border-line-strong hover:text-foreground",
@@ -285,9 +327,25 @@ export function JobCard({
             {pay.tone !== "unknown" && (
               <Meta
                 icon={Wallet}
-                className={cn(pay.tone === "unpaid" && "text-warn")}
+                className={cn(
+                  pay.tone === "unpaid" && "text-warn",
+                  /*
+                    Some employers write the pay as a sentence rather
+                    than a figure — one listing's ran to three lines and
+                    set the height of every card in its shelf. This
+                    keeps it to one line and truncates the rest rather
+                    than dropping the row, so the reader still sees that
+                    pay was stated and what it starts at.
+                  */
+                  trimProse && "min-w-0 max-w-full",
+                )}
               >
-                <span title={pay.detail ?? undefined}>{pay.label}</span>
+                <span
+                  title={pay.detail ?? (trimProse ? pay.label : undefined)}
+                  className={cn(trimProse && "truncate")}
+                >
+                  {pay.label}
+                </span>
               </Meta>
             )}
 
@@ -316,10 +374,16 @@ export function JobCard({
           </div>
 
           {/* Skills the employer actually asked for. Inferred ones are never
-              shown here — they appear on the detail page, labelled. */}
+              shown here — they appear on the detail page, labelled.
+
+              Compact shows four rather than six, which is about one row
+              rather than two. The overflow count is the same mechanism
+              the card already used past six: the reader is told how many
+              more there are, so a shorter cut is a smaller preview and
+              not a quieter one. */}
           {job.requiredSkills.length > 0 && (
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {job.requiredSkills.slice(0, 6).map((skill) => (
+              {job.requiredSkills.slice(0, skillsShown).map((skill) => (
                 <span
                   key={skill}
                   className="rounded-md border border-line bg-foreground/[0.03] px-2 py-0.5 text-[11.5px] text-muted"
@@ -327,9 +391,9 @@ export function JobCard({
                   {skill}
                 </span>
               ))}
-              {job.requiredSkills.length > 6 && (
+              {job.requiredSkills.length > skillsShown && (
                 <span className="px-1 text-[11.5px] text-muted-2">
-                  +{job.requiredSkills.length - 6}
+                  +{job.requiredSkills.length - skillsShown}
                 </span>
               )}
             </div>
@@ -340,27 +404,63 @@ export function JobCard({
             nothing. An internship that names no batch is not open to every
             batch; it is one whose employer did not say, and rendering
             nothing there invites the reader to assume otherwise.
+
+            `trimProse` is the one exception, and only because the card
+            around it already works the other way: pay, deadline and
+            posting date are each dropped when the employer gave nothing,
+            precisely so a card is not three lines of apology and no
+            facts. On a carousel slide, where the height is shared and a
+            row of "not specified" costs a row that a real fact could
+            have used, this row follows the same rule as its neighbours.
+            Explore and the detail page still state the absence, and
+            `View details` is on the slide.
           */}
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            <span
-              className={cn(
-                "flex items-center gap-1.5 text-[12px]",
-                whoCanApply.batchKnown ? "text-muted" : "text-muted-2",
+          {(!trimProse ||
+            whoCanApply.batchKnown ||
+            whoCanApply.experienceKnown) && (
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              {(!trimProse || whoCanApply.batchKnown) && (
+                <span
+                  className={cn(
+                    "flex items-center gap-1.5 text-[12px]",
+                    whoCanApply.batchKnown ? "text-muted" : "text-muted-2",
+                  )}
+                >
+                  <GraduationCap className="size-3.5 shrink-0" />
+                  {whoCanApply.batch}
+                </span>
               )}
-            >
-              <GraduationCap className="size-3.5 shrink-0" />
-              {whoCanApply.batch}
-            </span>
 
-            <span className="flex items-center gap-1.5 text-[12px] text-muted">
-              <Briefcase className="size-3.5 shrink-0 text-muted-2" />
-              {whoCanApply.experience}
-            </span>
-          </div>
+              {(!trimProse || whoCanApply.experienceKnown) && (
+                <span className="flex items-center gap-1.5 text-[12px] text-muted">
+                  <Briefcase className="size-3.5 shrink-0 text-muted-2" />
+                  {whoCanApply.experience}
+                </span>
+              )}
+            </div>
+          )}
 
-          {/* The rest of what the employer stated: CGPA, backlogs, branch. */}
+          {/*
+            The rest of what the employer stated: CGPA, backlogs, branch.
+
+            Clamped to one line under `trimProse`. Most listings put a
+            few words here — "CSE", "PhD", "No active backlogs" — and
+            those fit. A few write a paragraph, and one of those
+            paragraphs was setting the height of every card in the
+            shelf. A clamp shows its own ellipsis, so the reader can see
+            the sentence continues and `View details` is on the same
+            card — unlike dropping the row, which would make a stated
+            requirement look unstated. `title` carries the full text for
+            a hover or a screen reader.
+          */}
           {eligibility && (
-            <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted-2">
+            <p
+              className={cn(
+                "mt-1.5 text-[11.5px] leading-relaxed text-muted-2",
+                trimProse && "line-clamp-1",
+              )}
+              title={trimProse ? eligibility : undefined}
+            >
               {eligibility}
             </p>
           )}

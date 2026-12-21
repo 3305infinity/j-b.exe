@@ -608,7 +608,12 @@ export function describeEligibility(e: JobEligibility | null): string | null {
 export function describeWhoCanApply(
   eligibility: JobEligibility | null,
   experienceLevel: string,
-): { batch: string; batchKnown: boolean; experience: string } {
+): {
+  batch: string;
+  batchKnown: boolean;
+  experience: string;
+  experienceKnown: boolean;
+} {
   const batches = eligibility?.gradBatches;
 
   const batch = batches?.length
@@ -632,7 +637,19 @@ export function describeWhoCanApply(
             ? "Mid level"
             : "Experience not specified";
 
-  return { batch, batchKnown: Boolean(batches?.length), experience };
+  return {
+    batch,
+    batchKnown: Boolean(batches?.length),
+    experience,
+    /*
+     * Both flags exist so a caller can tell "the employer said nothing"
+     * apart from "the employer said no experience is needed" without
+     * matching on the English of the label above. A surface that has
+     * room for the absence still prints it; one that does not can skip
+     * the row rather than fill it with two apologies.
+     */
+    experienceKnown: experience !== "Experience not specified",
+  };
 }
 
 /** "3 days left" from an ISO deadline, or null when none was stated. */

@@ -67,17 +67,25 @@ export default function LandingPage() {
           <CategoriesSection />
           <HowItWorksSection />
           <ProgressSection />
-          {/*
-            The crowd is the last thing on the page, running the full width
-            into the footer — the ground everything above has been standing
-            on, rather than a block of people walking through the middle of
-            it.
-          */}
-          <CrowdBand />
         </div>
       </main>
 
       <SiteFooter />
+
+      {/*
+        The crowd closes the page, below the footer rather than above it.
+
+        It is scenery, not content: putting it between the last section
+        and the footer meant the page ended on an illustration and then
+        started again with links, which reads as two endings. Here the
+        footer is the last thing anyone needs and the crowd walks on
+        underneath it — the ground the whole page has been standing on.
+
+        Outside `main` deliberately. It is `aria-hidden` scenery, so it
+        belongs with the footer rather than inside the document's main
+        content.
+      */}
+      <CrowdBand />
     </>
   );
 }
