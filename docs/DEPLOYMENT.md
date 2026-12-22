@@ -57,7 +57,8 @@ Optional:
 | `REDIS_URL` | — | Without it the queue is disabled and ingestion runs inline. |
 | `INGESTION_STORE` | — | Set to `prisma` to persist. Unset uses in-memory stores. |
 | `DATABASE_POOL_MAX` | 5 | Per-process connection cap. See below. |
-| `AUTH_SIGNIN_MAX` / `AUTH_SIGNUP_MAX` | 5 / 5 | Rate-limit ceilings. Raise on a test host; they cannot be switched off. |
+| `AUTH_SIGNIN_MAX` / `AUTH_SIGNUP_MAX` | 5 / 10 | Rate-limit ceilings. Raise on a test host; they cannot be switched off. |
+| `AUTH_SIGNUP_WINDOW` | 600 | Seconds. Also the longest a refused sign-up waits — the form shows the real remaining time from `X-Retry-After`. |
 
 ## Supabase: use the pooler, and bound the pool
 
@@ -93,6 +94,54 @@ processes or a bigger plan. The usual cause of a *stuck* budget is a process
 killed with `taskkill /F` or `kill -9`, which never sends a FIN, so the pooler
 keeps counting the slot until a keepalive expires. Stop workers with Ctrl-C or
 SIGTERM, which closes the pool on the way out.
+
+## Running the recurring work without a resident worker
+
+The worker needs a host that is always on, and an always-on host is the
+one thing in this stack with no free tier. Four of its jobs do not
+actually need it: `ingest`, `drain`, `links` and `--expire` drive the
+engine directly and never touch Redis, which means a scheduled GitHub
+Actions runner can do them. On a **public** repository, standard runners
+are free with no minute allowance to exhaust.
+
+```
+.github/workflows/ingest.yml       every 3h   :17 past   (IST 05:47, 08:47, …)
+.github/workflows/extract.yml      every 6h   :43 past   (IST 07:13, 13:13, …)
+.github/workflows/link-check.yml   daily      21:30 UTC  (IST 03:00)
+.github/workflows/maintenance.yml  weekly     Sun 04:12 UTC (IST Sun 09:42)
+```
+
+Each carries a concurrency group, a `workflow_dispatch` trigger, a bounded
+`timeout-minutes`, and a step summary. None sets `REDIS_URL`.
+
+### The switch you must not forget
+
+Set **`SCHEDULER_OWNER=actions`** wherever the worker runs, before
+enabling the crons. Otherwise the worker's own BullMQ schedulers keep
+running on their intervals *as well as* the workflows, every board is
+synced twice, and nothing in either log says so.
+
+`npm run verify:budget` checks that the workflows and the ownership
+switch agree.
+
+### What Actions cannot take over
+
+Notification delivery, alert scans and match scans. They are queue
+consumers with no CLI entry point, and a three-hourly cron is not an
+"instant" alert in any case. **With no worker running, those features do
+not run** — the rest of the product is unaffected. Keep the worker if you
+need them; the brief for the rest of the stack is unchanged either way.
+
+### Two things that make a cron go quiet
+
+1. **Scheduled workflows are disabled after 60 days without repository
+   activity** on a public repo. Nothing fails; runs simply stop appearing.
+2. GitHub documents that `schedule` is delayed under load, that "high load
+   times include the start of every hour", and that queued jobs may be
+   dropped. Every cron here is deliberately offset from the hour.
+
+Run `npm run ops:status` to see when each kind of work last succeeded. It
+exits non-zero on a real problem, so a workflow can use it as a gate.
 
 ## Workers run separately from the web process
 

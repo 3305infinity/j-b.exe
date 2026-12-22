@@ -1,0 +1,112 @@
+# Weekly maintenance: expiry, and a storage report.
+#
+# Schedule: Sunday 04:12 UTC = Sunday 09:42 IST.
+#
+# ## What this does
+#
+#   1. `npm run ingest -- --expire` moves listings past their stated
+#      deadline to EXPIRED. This is lifecycle, not deletion.
+#   2. `npm run db:storage` and `npm run db:retention` print where the
+#      bytes are and what could be reclaimed.
+#
+# ## What this deliberately does NOT do
+#
+# It does not delete anything. `db:retention` runs in its dry-run mode —
+# applying it needs `--execute --i-am-sure`, typed by a person who has
+# read the report and taken a backup. Supabase Free includes no automatic
+# backups, so an unattended weekly cleanup would be a weekly chance to
+# lose data with no way back.
+#
+# The report is the deliverable. Scheduling the deletion is a decision
+# for whoever reads it.
+
+name: Maintenance
+
+on:
+  schedule:
+    - cron: "12 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      retentionDays:
+        description: "Retention window for the dry-run report"
+        required: false
+        default: "7"
+        type: string
+
+concurrency:
+  group: maintenance
+  cancel-in-progress: false
+
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      INGESTION_STORE: prisma
+      SCRIPT_DATABASE_POOL_MAX: "2"
+      DATABASE_POOL_MAX: "2"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Check configuration
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then
+            echo "::error::DATABASE_URL repository secret is not set."
+            exit 1
+          fi
+
+      - name: Expire past-deadline listings
+        id: expire
+        run: |
+          set -o pipefail
+          npm run ingest -- --expire 2>&1 | tee expire.log
+
+      - name: Storage report
+        if: always()
+        id: storage
+        run: |
+          set -o pipefail
+          npm run db:storage 2>&1 | tee storage.log
+
+      - name: Retention dry run
+        if: always()
+        id: retention
+        run: |
+          set -o pipefail
+          npm run db:retention -- --days "${{ inputs.retentionDays || 7 }}" 2>&1 | tee retention.log
+
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Weekly maintenance"
+            echo ""
+            echo "| Step | Result |"
+            echo "| --- | --- |"
+            echo "| Expiry | ${{ steps.expire.outcome }} |"
+            echo "| Storage report | ${{ steps.storage.outcome }} |"
+            echo "| Retention dry run | ${{ steps.retention.outcome }} |"
+            echo ""
+            echo "No data was deleted. The retention step is a dry run;"
+            echo "applying it requires \`--execute --i-am-sure\` by hand."
+            echo ""
+            echo "### Storage"
+            echo '```'
+            tail -n 35 storage.log 2>/dev/null || echo "(not captured)"
+            echo '```'
+            echo "### Reclaimable"
+            echo '```'
+            tail -n 12 retention.log 2>/dev/null || echo "(not captured)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

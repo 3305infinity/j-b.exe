@@ -22,6 +22,11 @@
 import "dotenv/config";
 
 import {
+  claimSingleInstance,
+  releaseSingleInstance,
+  watchForStopRequest,
+} from "./lib/worker-lock";
+import {
   startDiscoveryWorker,
   startExpiryWorker,
   startIngestionWorker,
@@ -30,6 +35,7 @@ import {
   startExtractionSweepWorker,
   startIntelligenceWorker,
 } from "../src/server/workers/intelligence-worker";
+import { describeOwnership } from "../src/server/scheduler-owner";
 import { getPrisma, isDatabaseConfigured } from "../src/server/db";
 import { startLinkCheckWorker } from "../src/server/workers/link-worker";
 import { startNotificationWorkers } from "../src/server/workers/notification-worker";
@@ -100,6 +106,27 @@ async function heartbeat(): Promise<void> {
 }
 
 async function main() {
+  /*
+   * Refuse to be the second worker.
+   *
+   * Two workers share the queue safely — BullMQ locks each job — but not
+   * the database: each opens its own pool out of Supabase's budget of
+   * fifteen clients, and a duplicate is the difference between fitting
+   * and the EMAXCONNSESSION storm this guard was written after. Checked
+   * before Redis so the message is about the real problem.
+   */
+  const claim = claimSingleInstance();
+  if (!claim.ok) {
+    const held = claim.heldBy!;
+    console.error(
+      `A worker is already running: pid ${held.pid}, up since ${held.startedAt}, ` +
+        `DATABASE_POOL_MAX=${held.poolMax}.\n` +
+        "Stop it with `npm run worker:stop` before starting another, or use that one.\n" +
+        "If you are certain it is gone, delete .worker/worker.lock.",
+    );
+    process.exit(1);
+  }
+
   if (!isQueueEnabled()) {
     console.error(
       "REDIS_URL is not set.\n" +
@@ -132,7 +159,20 @@ async function main() {
   // Anything left RUNNING by the process this one is replacing.
   await reapStaleRuns();
 
-  const { scheduled, skipped } = await scheduleAllSources();
+  console.log(describeOwnership());
+
+  const { scheduled, skipped, released } = await scheduleAllSources();
+  if (released.length > 0) {
+    /*
+     * These were live in Redis and would have kept firing. Logged
+     * explicitly because "ingestion stopped happening here" is exactly
+     * the kind of change that should never be silent.
+     */
+    console.log(
+      `Released ${released.length} scheduler(s) now owned by GitHub Actions: ` +
+        `${released.slice(0, 6).join(", ")}${released.length > 6 ? `, +${released.length - 6} more` : ""}`,
+    );
+  }
   console.log(`Scheduled: ${scheduled.join(", ") || "none"}`);
   console.log(`Skipped (not implemented or disabled): ${skipped.join(", ")}`);
 
@@ -156,12 +196,23 @@ async function main() {
     ...startNotificationWorkers(),
   ].filter((w) => w !== null);
 
-  console.log(`\n${workers.length} worker(s) running. Ctrl+C to stop.`);
+  console.log(
+    `\n${workers.length} worker(s) running. Ctrl+C, or \`npm run worker:stop\`, to stop.`,
+  );
 
   const timers = [
     setInterval(() => void heartbeat(), HEARTBEAT_MS),
     setInterval(() => void reapStaleRuns(), REAP_INTERVAL_MS),
   ];
+
+  /*
+   * The only graceful stop available to a worker started in the
+   * background on Windows. See `lib/worker-lock.ts` for why a signal
+   * cannot do this here.
+   */
+  const unwatch = watchForStopRequest(() => {
+    void shutdown("stop requested");
+  });
 
   let shuttingDown = false;
 
@@ -175,6 +226,8 @@ async function main() {
     console.log(`\n${signal} received, finishing active jobs...`);
 
     for (const timer of timers) clearInterval(timer);
+    unwatch();
+    releaseSingleInstance();
 
     /**
      * Bounded graceful shutdown.

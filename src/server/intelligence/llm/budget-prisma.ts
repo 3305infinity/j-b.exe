@@ -76,9 +76,59 @@ export class PrismaBudgetTracker implements BudgetTracker {
     return { allowed: true };
   }
 
+  /**
+   * Claim one request from today's allowance in a single statement.
+   *
+   * The `WHERE` clause carries both limits and the rate-limit window, so
+   * the test and the increment cannot be separated by another worker's
+   * request. Zero rows updated means the budget was already spent — by
+   * this process or any other — and the caller must not call the model.
+   *
+   * `check()` remains for callers that only want to ask. It is still
+   * racy by nature, and that is fine for reporting; it is not fine for
+   * admission, which is why this exists.
+   */
+  async reserve(): Promise<BudgetDecision> {
+    const { limits } = getLlmConfig();
+    // Ensures the row exists, so the conditional UPDATE below has
+    // something to match on the first request of a new UTC day.
+    await this.today();
+
+    const day = utcDay();
+    const provider = this.provider();
+
+    const updated = await this.db.$executeRaw`
+      UPDATE "LlmUsageDay"
+         SET "requests" = "requests" + 1,
+             "lastRequestAt" = now()
+       WHERE "day" = ${day}
+         AND "provider" = ${provider}
+         AND "requests" < ${limits.dailyRequestBudget}
+         AND ("promptTokens" + "completionTokens") < ${limits.dailyTokenBudget}
+         AND ("rateLimitedUntil" IS NULL OR "rateLimitedUntil" <= now())
+    `;
+
+    if (updated > 0) {
+      this.lastRequestAt = Date.now();
+      return { allowed: true };
+    }
+
+    // Denied. Read the row once more to say *which* limit stopped it,
+    // because "budget exhausted" and "rate limited for another 40
+    // seconds" call for different responses from the caller.
+    return this.check();
+  }
+
   async record(record: UsageRecord): Promise<void> {
     const day = utcDay();
     const provider = record.provider;
+
+    /*
+     * `requests` is incremented here only when the call was not already
+     * reserved. Counting it in both places would spend the day's
+     * allowance at twice the rate it is actually used.
+     */
+    const requestDelta = record.reserved ? 0 : 1;
 
     // Atomic increments — two workers cannot both think they had room.
     await this.db.llmUsageDay.upsert({
@@ -87,7 +137,7 @@ export class PrismaBudgetTracker implements BudgetTracker {
         day,
         provider,
         model: record.model,
-        requests: 1,
+        requests: requestDelta,
         promptTokens: record.usage.promptTokens,
         completionTokens: record.usage.completionTokens,
         errors: record.status === "ok" ? 0 : 1,
@@ -96,7 +146,7 @@ export class PrismaBudgetTracker implements BudgetTracker {
       },
       update: {
         model: record.model,
-        requests: { increment: 1 },
+        requests: { increment: requestDelta },
         promptTokens: { increment: record.usage.promptTokens },
         completionTokens: { increment: record.usage.completionTokens },
         errors: { increment: record.status === "ok" ? 0 : 1 },

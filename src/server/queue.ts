@@ -17,6 +17,11 @@ import { Queue, type JobsOptions } from "bullmq";
 import IORedis from "ioredis";
 
 import { SOURCE_CATALOG } from "@/lib/sources/catalog";
+import {
+  DELEGABLE_TASKS,
+  workerOwnsTask,
+  type DelegableTask,
+} from "@/server/scheduler-owner";
 
 /**
  * Redis key namespace for every queue.
@@ -223,25 +228,114 @@ export function isQueueEnabled(): boolean {
  * Scheduler keys are deterministic, so re-running this updates the cadence
  * instead of stacking duplicate schedules.
  */
+/**
+ * Scheduler keys each delegable task owns, so handing a task over can
+ * remove exactly what it registered and nothing else.
+ *
+ * `ingestion` is a prefix because there is one scheduler per source;
+ * the rest are single fixed keys.
+ */
+const TASK_SCHEDULERS: Record<
+  DelegableTask,
+  { queue: QueueName; prefix: string }
+> = {
+  ingestion: { queue: QUEUE_NAMES.ingestion, prefix: "ingest:" },
+  expiry: { queue: QUEUE_NAMES.expiry, prefix: "expiry:" },
+  linkCheck: { queue: QUEUE_NAMES.linkCheck, prefix: "link-check:" },
+  extractionSweep: {
+    queue: QUEUE_NAMES.extractionSweep,
+    prefix: "extraction-sweep",
+  },
+};
+
+/**
+ * Remove the repeating schedulers for tasks this process no longer owns.
+ *
+ * ## Why skipping registration is not enough
+ *
+ * A BullMQ job scheduler lives in Redis, not in the process that created
+ * it. Once `upsertJobScheduler` has run, the schedule keeps firing
+ * whether or not anybody registers it again — and this worker still
+ * *consumes* the ingestion queue, so the jobs would still be processed.
+ *
+ * So a worker that merely declined to re-register would carry on
+ * ingesting on its old interval while the GitHub Actions cron ingested
+ * the same boards: every sync twice, with nothing in either log saying
+ * so. That is the precise failure `SCHEDULER_OWNER` exists to prevent,
+ * and it was still possible until this ran. Twenty-seven `ingest:*`
+ * schedulers were found persisted with live fire times.
+ *
+ * Only the keys a delegable task owns are removed. Notification, alert
+ * and match schedulers are never touched: no workflow replaces them.
+ */
+export async function releaseDelegatedSchedulers(): Promise<string[]> {
+  const removed: string[] = [];
+
+  for (const task of DELEGABLE_TASKS) {
+    if (workerOwnsTask(task)) continue;
+
+    const { queue: queueName, prefix } = TASK_SCHEDULERS[task];
+    const queue = getQueue(queueName);
+    if (!queue) continue;
+
+    // Paged: a source-per-scheduler queue can hold more than one page.
+    for (;;) {
+      const schedulers = await queue.getJobSchedulers(0, 200, true);
+      const mine = schedulers.filter((s) => s.key?.startsWith(prefix));
+      if (mine.length === 0) break;
+
+      for (const s of mine) {
+        await queue.removeJobScheduler(s.key);
+        removed.push(s.key);
+      }
+      if (schedulers.length < 200) break;
+    }
+  }
+
+  return removed;
+}
+
 export async function scheduleAllSources(): Promise<{
   scheduled: string[];
   skipped: string[];
+  released: string[];
 }> {
   const queue = getQueue(QUEUE_NAMES.ingestion);
   if (!queue) {
     return {
       scheduled: [],
       skipped: SOURCE_CATALOG.map((s) => s.id),
+      released: [],
     };
   }
 
+  /*
+   * Drop anything a previous run registered for a task now owned
+   * elsewhere, before registering what this process does own. Order
+   * matters: releasing afterwards could remove a scheduler this call had
+   * just written.
+   */
+  const released = await releaseDelegatedSchedulers();
+
   const scheduled: string[] = [];
   const skipped: string[] = [];
+
+  /*
+   * When GitHub Actions owns these, registering them here would run every
+   * sync twice — once on this worker's interval and once on the cron.
+   * See `scheduler-owner.ts`.
+   */
+  const ownsIngestion = workerOwnsTask("ingestion");
 
   for (const meta of SOURCE_CATALOG) {
     // Placeholders have nothing to run; scheduling them would just generate
     // a failed job every interval.
     if (meta.kind === "PLACEHOLDER" || !meta.enabledByDefault) {
+      skipped.push(meta.id);
+      continue;
+    }
+
+    if (!ownsIngestion) {
       skipped.push(meta.id);
       continue;
     }
@@ -258,7 +352,9 @@ export async function scheduleAllSources(): Promise<{
     scheduled.push(meta.id);
   }
 
-  const expiryQueue = getQueue(QUEUE_NAMES.expiry);
+  const expiryQueue = workerOwnsTask("expiry")
+    ? getQueue(QUEUE_NAMES.expiry)
+    : null;
   if (expiryQueue) {
     await expiryQueue.upsertJobScheduler(
       "expiry:daily",
@@ -280,7 +376,9 @@ export async function scheduleAllSources(): Promise<{
    * link is the most damaging thing this product can show, and the check
    * costs one HEAD request per listing.
    */
-  const linkQueue = getQueue(QUEUE_NAMES.linkCheck);
+  const linkQueue = workerOwnsTask("linkCheck")
+    ? getQueue(QUEUE_NAMES.linkCheck)
+    : null;
   if (linkQueue) {
     await linkQueue.upsertJobScheduler(
       "link-check:hourly",
@@ -304,7 +402,9 @@ export async function scheduleAllSources(): Promise<{
    * Every 10 minutes, with its own backpressure, so it is cheap to run
    * often and harmless when there is nothing to do.
    */
-  const sweepQueue = getQueue(QUEUE_NAMES.extractionSweep);
+  const sweepQueue = workerOwnsTask("extractionSweep")
+    ? getQueue(QUEUE_NAMES.extractionSweep)
+    : null;
   if (sweepQueue) {
     await sweepQueue.upsertJobScheduler(
       "extraction-sweep",
@@ -321,7 +421,7 @@ export async function scheduleAllSources(): Promise<{
 
   await scheduleNotifications();
 
-  return { scheduled, skipped };
+  return { scheduled, skipped, released };
 }
 
 /**

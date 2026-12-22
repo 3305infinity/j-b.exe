@@ -52,3 +52,6 @@ tmp/
 
 # Scratch logs from backgrounded dev servers and verification runs.
 *.tmp.log
+
+# Worker single-instance lock and stop sentinel.
+.worker/

@@ -11,8 +11,8 @@
  */
 import "dotenv/config";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createScriptPrisma } from "./lib/db";
+
 
 import { SOURCE_META } from "../src/lib/sources/catalog";
 import {
@@ -26,9 +26,7 @@ import { runSync } from "../src/server/ingestion/pipeline";
 import { getConnector } from "../src/server/ingestion/registry";
 import { PrismaIngestionStore } from "../src/server/ingestion/store/prisma-store";
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
-});
+const prisma = createScriptPrisma();
 
 const argv = process.argv.slice(2);
 function flag(name: string): string | undefined {

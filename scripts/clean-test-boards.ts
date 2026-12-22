@@ -35,12 +35,10 @@
  */
 import "dotenv/config";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createScriptPrisma } from "./lib/db";
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
-});
+
+const prisma = createScriptPrisma();
 
 const APPLY = process.argv.includes("--apply");
 

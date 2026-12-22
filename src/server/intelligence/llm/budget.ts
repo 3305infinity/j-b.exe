@@ -27,6 +27,15 @@ export interface UsageRecord {
   /** "ok" | "rejected" | "error" | "rate-limited" | "timeout" */
   status: string;
   error?: string | null;
+  /**
+   * Set when `reserve()` already counted this request.
+   *
+   * Without it the request is counted twice — once at reservation and
+   * once on completion — and the day's allowance is spent at double
+   * rate. Token counts are always added here, because they are not known
+   * until the response arrives.
+   */
+  reserved?: boolean;
 }
 
 export interface BudgetStatus {
@@ -50,6 +59,26 @@ export type BudgetDecision =
 export interface BudgetTracker {
   /** Checked before every request. Never throws. */
   check(): Promise<BudgetDecision>;
+  /**
+   * Claim one request from the day's allowance, atomically.
+   *
+   * ## Why `check()` is not enough
+   *
+   * `check()` reads, the caller spends several seconds in an HTTP
+   * request, and `record()` increments afterwards. Two workers that both
+   * read "499 of 500 used" in that window both proceed, and the day ends
+   * at 501. The increments in `record()` are atomic, but the *admission
+   * decision* was never guarded — with N concurrent workers the budget
+   * can be overshot by up to N-1 requests.
+   *
+   * A reservation closes that window by making the test and the
+   * increment one statement. The caller that gets `allowed: true` has
+   * already spent its request; the one that does not, stops.
+   *
+   * Optional on the interface so an implementation without a shared
+   * store can decline to offer it, and callers fall back to `check()`.
+   */
+  reserve?(): Promise<BudgetDecision>;
   record(record: UsageRecord): Promise<void>;
   /** Called when the provider returns 429, so later calls stop early. */
   noteRateLimit(retryAfterMs: number): Promise<void>;
@@ -120,9 +149,26 @@ export class MemoryBudgetTracker implements BudgetTracker {
     return { allowed: true };
   }
 
+  /**
+   * The same claim-then-call contract as the Postgres tracker.
+   *
+   * There is no race to close inside one process — JavaScript runs this
+   * to completion before another task resumes — but the *contract* has
+   * to match, or a caller written against `reserve()` would double-count
+   * here and silently halve the allowance in development.
+   */
+  async reserve(): Promise<BudgetDecision> {
+    const decision = await this.check();
+    if (!decision.allowed) return decision;
+
+    this.today().requests++;
+    this.lastRequestAt = Date.now();
+    return { allowed: true };
+  }
+
   async record(record: UsageRecord): Promise<void> {
     const counters = this.today();
-    counters.requests++;
+    if (!record.reserved) counters.requests++;
     counters.promptTokens += record.usage.promptTokens;
     counters.completionTokens += record.usage.completionTokens;
     if (record.status !== "ok") counters.errors++;

@@ -1,6 +1,5 @@
-import { NextResponse } from "next/server";
-
 import { toCard } from "@/server/catalog/card";
+import { privateJson } from "@/server/http/cache";
 import { PrismaCatalogRepository } from "@/server/catalog/prisma-catalog";
 import { getPrisma } from "@/server/db";
 import type { ViewerIdentity } from "@/server/engagement/store";
@@ -78,7 +77,18 @@ export async function GET(request: Request) {
         .filter((x): x is NonNullable<typeof x> => x !== null),
     }));
 
-    return NextResponse.json({
+    /*
+     * NOT publicly cacheable, despite looking like catalogue data.
+     *
+     * `getHighlightSections` takes the viewer identity and shapes the
+     * shelves around it, so two readers get different bodies from the
+     * same URL. A shared cache keys on the URL alone — the first
+     * reader's shelves would be served to everyone behind them.
+     * `Vary: Cookie` would be correct and useless: the visitor cookie is
+     * per-browser, so it would produce a cache entry per reader and no
+     * hits at all.
+     */
+    return privateJson({
       sections: payload.filter((s) => s.items.length > 0),
     });
   } catch (error) {
@@ -88,6 +98,13 @@ export async function GET(request: Request) {
      * the client renders nothing where the shelves would have been.
      */
     console.error("highlights failed", error);
-    return NextResponse.json({ sections: [], error: "unavailable" }, { status: 200 });
+    /*
+     * Deliberately NOT publicJson. This path answers 200 with an empty
+     * body so the page degrades rather than breaks — and a 200 is exactly
+     * what a CDN is happy to keep. Caching it would pin the degraded
+     * version of the landing page in front of every visitor for the full
+     * stale-while-revalidate window, long after the database recovered.
+     */
+    return privateJson({ sections: [], error: "unavailable" }, { status: 200 });
   }
 }

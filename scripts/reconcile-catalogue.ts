@@ -17,15 +17,13 @@
  */
 import "dotenv/config";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createScriptPrisma } from "./lib/db";
+
 
 import { SOURCE_CATALOG } from "../src/lib/sources/catalog";
 import { getConnector } from "../src/server/ingestion/registry";
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
-});
+const prisma = createScriptPrisma();
 
 const DAY = 86_400_000;
 

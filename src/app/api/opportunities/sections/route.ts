@@ -1,9 +1,8 @@
-import { NextResponse } from "next/server";
-
 import { toCard } from "@/server/catalog/card";
 import { searchExplore } from "@/server/catalog/explore";
 import type { CatalogJob } from "@/server/catalog/types";
 import { getPrisma } from "@/server/db";
+import { privateJson } from "@/server/http/cache";
 import { recommend } from "@/server/recommendations/engine";
 import { getSessionUser } from "@/server/session";
 
@@ -345,7 +344,14 @@ export async function GET() {
     else empty.push({ id: section.id, title: section.title });
   }
 
-  return NextResponse.json({
+  /*
+   * Private, and not a close call: the body carries `signedIn`, a
+   * personalised recommendation set and a prompt addressed to one
+   * reader's missing profile fields. Previously this route set no
+   * Cache-Control at all, which left the decision to whatever default a
+   * CDN or proxy in front of the app happened to apply.
+   */
+  return privateJson({
     sections,
     /** Categories we query for and that currently return nothing. */
     emptyCategories: empty,

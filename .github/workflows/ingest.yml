@@ -1,0 +1,119 @@
+# Ingestion, on a schedule, without a resident worker.
+#
+# Runs the same pipeline the worker runs, by the route that needs no
+# Redis: `npm run ingest -- --registered` drives `runSync` directly.
+#
+# Schedule: every 3 hours at :17 past.
+#   UTC  00:17 03:17 06:17 09:17 12:17 15:17 18:17 21:17
+#   IST  05:47 08:47 11:47 14:47 17:47 20:47 23:47 02:47
+#
+# The :17 is deliberate. GitHub documents that "the schedule event can be
+# delayed during periods of high loads", that "high load times include the
+# start of every hour", and that "if the load is sufficiently high enough,
+# some queued jobs may be dropped". A job on the hour is the one most
+# likely to be the dropped one.
+#
+# ## Before enabling the cron
+#
+# Set SCHEDULER_OWNER=actions wherever the persistent worker runs, or the
+# worker's own BullMQ schedulers will ingest the same boards on their own
+# interval and every sync happens twice. See src/server/scheduler-owner.ts.
+#
+# ## Scheduled workflows are disabled after 60 days of repository
+# inactivity on a public repo. If ingestion silently stops, check that
+# first — it is not a failure, and no run appears to explain it.
+
+name: Ingest
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Single source id (blank = every registered source)"
+        required: false
+        type: string
+      limit:
+        description: "Max listings per board"
+        required: false
+        default: "200"
+        type: string
+
+# One ingestion at a time. `cancel-in-progress: false` lets a long run
+# finish: cancelling mid-sync would leave a SyncRun in RUNNING and hand
+# the next run a half-written board for no benefit.
+concurrency:
+  group: ingest
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    # Comfortably above a full pass, far below the 6h GitHub ceiling. A run
+    # that exceeds this is stuck, and failing is the correct outcome.
+    timeout-minutes: 50
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      INGESTION_STORE: prisma
+      INGESTION_USER_AGENT: ${{ secrets.INGESTION_USER_AGENT }}
+      # Deliberately NOT set: REDIS_URL. These scripts run the engine
+      # directly, and a queue connection here would enqueue work that no
+      # consumer in this runner will ever process.
+      #
+      # Three connections out of Supabase's budget of fifteen. See
+      # scripts/lib/budget.ts.
+      SCRIPT_DATABASE_POOL_MAX: "3"
+      DATABASE_POOL_MAX: "3"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Check configuration
+        # Fails before touching a network if the secret is missing, with a
+        # message that names the secret and never prints it.
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then
+            echo "::error::DATABASE_URL repository secret is not set."
+            exit 1
+          fi
+          echo "Database configured. Ingesting as the registered source set."
+
+      - name: Ingest
+        id: ingest
+        run: |
+          set -o pipefail
+          if [ -n "${{ inputs.source }}" ]; then
+            npm run ingest -- --source "${{ inputs.source }}" --limit "${{ inputs.limit || 200 }}" 2>&1 | tee run.log
+          else
+            npm run ingest -- --registered --limit "${{ inputs.limit || 200 }}" 2>&1 | tee run.log
+          fi
+
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Ingestion"
+            echo ""
+            if [ "${{ steps.ingest.outcome }}" = "success" ]; then
+              echo "Result: **success**"
+            else
+              echo "Result: **failed** — existing listings were NOT closed."
+              echo ""
+              echo "\`runSync\` only closes listings a *successful* run did not"
+              echo "see, so a failed fetch leaves the catalogue exactly as it was."
+            fi
+            echo ""
+            echo '```'
+            tail -n 40 run.log 2>/dev/null || echo "(no output captured)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

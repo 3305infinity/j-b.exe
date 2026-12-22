@@ -1,10 +1,8 @@
 import "dotenv/config";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
-});
+import { createScriptPrisma } from "./lib/db";
+
+const prisma = createScriptPrisma();
 
 /**
  * Removes verification fixtures that leaked into the live catalogue.

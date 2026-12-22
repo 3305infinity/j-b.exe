@@ -62,7 +62,20 @@
     "feed-pilot": "tsx --conditions=react-server scripts/feed-pilot.ts",
     "json-list-pilot": "tsx --conditions=react-server scripts/json-list-pilot.ts",
     "workday-pilot": "tsx --conditions=react-server scripts/workday-pilot.ts",
-    "verify:workday": "tsx --conditions=react-server scripts/verify-workday.ts"
+    "verify:workday": "tsx --conditions=react-server scripts/verify-workday.ts",
+    "db:connections": "tsx scripts/diagnostics/db-connections.ts",
+    "worker:stop": "tsx scripts/worker-stop.ts",
+    "worker:status": "tsx scripts/worker-status.ts",
+    "db:state": "tsx --conditions=react-server scripts/diagnostics/catalogue-state.ts",
+    "db:storage": "tsx scripts/diagnostics/db-storage.ts",
+    "db:retention": "tsx scripts/diagnostics/db-retention.ts",
+    "ops:status": "tsx --conditions=react-server scripts/diagnostics/ops-status.ts",
+    "verify:budget": "tsx scripts/verify-budget.ts",
+    "discover:probe": "tsx --conditions=react-server scripts/diagnostics/discovery-probe.ts",
+    "verify:signup": "tsx scripts/verify-signup.ts",
+    "verify:contrast": "tsx scripts/verify-contrast.ts",
+    "verify:overlays": "tsx scripts/verify-overlays.ts",
+    "verify:browser": "node scripts/verify-browser.mjs"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

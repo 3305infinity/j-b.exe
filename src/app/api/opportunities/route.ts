@@ -1,8 +1,7 @@
-import { NextResponse } from "next/server";
-
 import { toCard } from "@/server/catalog/card";
 import { exploreFacets, searchExplore } from "@/server/catalog/explore";
 import { parseExploreFilters } from "@/server/catalog/query";
+import { publicJson } from "@/server/http/cache";
 
 export const dynamic = "force-dynamic";
 
@@ -46,10 +45,17 @@ export async function GET(request: Request) {
       body.facets = await exploreFacets();
     }
 
-    return NextResponse.json(body);
+    /*
+     * Cacheable: every field in `toCard` is catalogue data, none of it
+     * reads a session, and this handler never looks at a cookie. The
+     * cache key is the whole URL, so each filter and page is its own
+     * entry and pagination keeps working.
+     */
+    return publicJson(body);
   } catch (error) {
-    // Never fall back to mock data — say the request failed.
-    return NextResponse.json(
+    // Never fall back to mock data — say the request failed. `publicJson`
+    // sends no-store on a non-2xx, so a transient failure is not cached.
+    return publicJson(
       {
         error: "Search failed",
         detail: error instanceof Error ? error.message : String(error),

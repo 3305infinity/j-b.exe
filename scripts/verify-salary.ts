@@ -18,8 +18,8 @@
  */
 import "dotenv/config";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createScriptPrisma } from "./lib/db";
+
 
 import { SalaryRangeError, salaryToBigInt, salaryToNumber } from "../src/lib/salary";
 import {
@@ -28,9 +28,7 @@ import {
   type MoneySubject,
 } from "../src/server/intelligence/extract/compensation";
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
-});
+const prisma = createScriptPrisma();
 
 let passed = 0;
 let failed = 0;

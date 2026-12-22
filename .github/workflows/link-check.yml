@@ -1,0 +1,89 @@
+# Application-link verification, nightly.
+#
+# A dead apply link is the most damaging thing this product can show, and
+# checking one costs a single HEAD request. `npm run links -- --all`
+# writes each result as it completes, so a run cut short keeps everything
+# it already established.
+#
+# Schedule: 21:30 UTC = 03:00 IST the following day — the brief's
+# "approximately 03:00 IST", reached exactly.
+#
+#   UTC  21:30 (previous day)
+#   IST  03:00
+#
+# Nightly rather than the worker's hourly cadence: a scheduled runner is
+# a worse place to hold a long outbound crawl than a resident process,
+# and the backlog drains in bounded batches either way.
+
+name: Link check
+
+on:
+  schedule:
+    - cron: "30 21 * * *"
+  workflow_dispatch:
+    inputs:
+      all:
+        description: "Keep going until nothing is pending (else one batch)"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: link-check
+  cancel-in-progress: false
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      INGESTION_STORE: prisma
+      INGESTION_USER_AGENT: ${{ secrets.INGESTION_USER_AGENT }}
+      SCRIPT_DATABASE_POOL_MAX: "3"
+      DATABASE_POOL_MAX: "3"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Check configuration
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then
+            echo "::error::DATABASE_URL repository secret is not set."
+            exit 1
+          fi
+
+      - name: Check links
+        id: links
+        run: |
+          set -o pipefail
+          if [ "${{ inputs.all }}" = "false" ]; then
+            npm run links 2>&1 | tee run.log
+          else
+            npm run links -- --all 2>&1 | tee run.log
+          fi
+
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Link check"
+            echo ""
+            echo "Result: **${{ steps.links.outcome }}**"
+            echo ""
+            echo "Results are written per batch, so a timeout keeps whatever"
+            echo "was already checked and the next run continues."
+            echo ""
+            echo '```'
+            tail -n 30 run.log 2>/dev/null || echo "(no output captured)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,106 @@
+# Intelligence extraction, on a schedule.
+#
+# `npm run drain -- --run` reads what still needs extraction *now*, so it
+# is resumable by construction: stopping it at any point and running it
+# again simply continues. That is what makes a 6-hourly cron an adequate
+# replacement for a resident consumer — a run cut short by the timeout
+# loses nothing but the remainder of its batch.
+#
+# Schedule: every 6 hours at :43 past, offset from the hour and from the
+# ingestion workflow so the two rarely contend for the connection budget.
+#   UTC  01:43 07:43 13:43 19:43
+#   IST  07:13 13:13 19:13 01:13
+#
+# Extraction here is deterministic. `drain` passes `rulesOnly` unless
+# `--with-llm` is given, and even then the model is only asked about
+# fields the rules left unknown. With no provider configured the flag
+# changes nothing: `runRulesExtraction` does the whole job, which is the
+# designed behaviour and not a degraded mode.
+
+name: Extract
+
+on:
+  schedule:
+    - cron: "43 1,7,13,19 * * *"
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Listings to process (blank = everything eligible)"
+        required: false
+        default: "500"
+        type: string
+      withLlm:
+        description: "Allow model enrichment of gaps (no-op without a provider)"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: extract
+  cancel-in-progress: false
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      INGESTION_STORE: prisma
+      SCRIPT_DATABASE_POOL_MAX: "3"
+      DATABASE_POOL_MAX: "3"
+      # Optional. Absent means rules-only extraction, which is complete on
+      # its own — the pipeline is never dependent on a model being
+      # reachable. config.ts refuses to start on a paid provider name.
+      LLM_PROVIDER: ${{ secrets.LLM_PROVIDER }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GROQ_MODEL: ${{ secrets.GROQ_MODEL }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Check configuration
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then
+            echo "::error::DATABASE_URL repository secret is not set."
+            exit 1
+          fi
+          # Reports whether a model is configured without echoing the key.
+          if [ -n "${GROQ_API_KEY}" ]; then
+            echo "LLM enrichment: key present (budget enforced in-process)."
+          else
+            echo "LLM enrichment: not configured — deterministic extraction only."
+          fi
+
+      - name: Extract
+        id: extract
+        run: |
+          set -o pipefail
+          ARGS="--run"
+          if [ -n "${{ inputs.limit }}" ]; then ARGS="$ARGS --limit ${{ inputs.limit }}"; else ARGS="$ARGS --limit 500"; fi
+          if [ "${{ inputs.withLlm }}" = "true" ]; then ARGS="$ARGS --with-llm"; fi
+          npm run drain -- $ARGS 2>&1 | tee run.log
+
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Extraction"
+            echo ""
+            echo "Result: **${{ steps.extract.outcome }}**"
+            echo ""
+            echo "A failed or truncated run is resumable: the next run reads"
+            echo "what still needs extraction and continues from there."
+            echo ""
+            echo '```'
+            tail -n 40 run.log 2>/dev/null || echo "(no output captured)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,5 +1,3 @@
-import { NextResponse } from "next/server";
-
 import { SOURCE_BLOCKERS } from "@/lib/sources/blockers";
 import { SOURCE_CATALOG } from "@/lib/sources/catalog";
 import {
@@ -7,6 +5,7 @@ import {
   type CoverageStatus,
 } from "@/lib/sources/coverage";
 import { getPrisma } from "@/server/db";
+import { publicJson } from "@/server/http/cache";
 import {
   credentialsPresent,
   missingCredentials,
@@ -130,9 +129,21 @@ export async function GET() {
     where: { lifecycle: { in: ["NEW", "ACTIVE", "REOPENED"] as never[] } },
   });
 
-  return NextResponse.json({
-    generatedAt: new Date().toISOString(),
-    totalListings,
-    sources,
-  });
+  /*
+   * Public: the source catalogue, its coverage status and a total count.
+   * No session, no cookie, no per-reader branch — the same bytes for
+   * everyone. `credentialsPresent` reports only whether a variable is
+   * set, never its value, so nothing secret is cacheable here either.
+   *
+   * Thirty minutes rather than the five-minute default: this changes when
+   * a source is added or a board's health flips, not continuously.
+   */
+  return publicJson(
+    {
+      generatedAt: new Date().toISOString(),
+      totalListings,
+      sources,
+    },
+    { sMaxAge: 1800, staleWhileRevalidate: 3600 },
+  );
 }

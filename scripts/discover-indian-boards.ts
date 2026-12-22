@@ -26,8 +26,8 @@
  */
 import "dotenv/config";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createScriptPrisma } from "./lib/db";
+
 
 import { probeCompany } from "../src/server/ingestion/discovery/board-probe";
 import { createHttpClient } from "../src/server/ingestion/http";
@@ -72,9 +72,7 @@ const COMPANIES = [
 
 const register = process.argv.includes("--register");
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
-});
+const prisma = createScriptPrisma();
 
 async function main() {
   // Polite by default: one request at a time, spaced. These are other

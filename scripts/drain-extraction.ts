@@ -12,6 +12,8 @@
  *   --concurrency N  batches in flight (default 2; see the pool note)
  *   --include-closed also process CLOSED/EXPIRED listings
  *   --max-attempts N give up on a listing after N failures (default 3)
+ *   --with-llm       allow model enrichment of fields the rules left
+ *                    unknown (off by default; a no-op with no provider)
  *
  * ## Why this exists rather than "start the worker"
  *
@@ -35,10 +37,9 @@
  */
 import "dotenv/config";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createScriptPrisma } from "./lib/db";
 
-import { withRetries } from "../src/server/db";
+
 import { EXTRACTION_VERSION } from "../src/server/intelligence/extract";
 import { processBatch } from "../src/server/intelligence/pipeline";
 import { PrismaIntelligenceStore } from "../src/server/intelligence/store/prisma-store";
@@ -51,11 +52,7 @@ import { salaryToNumber } from "../src/lib/salary";
  * save is transactional and must not have individual statements replayed
  * under it.
  */
-const prisma = withRetries(
-  new PrismaClient({
-    adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
-  }),
-);
+const prisma = createScriptPrisma();
 
 /**
  * Survive an outage that outlasts the per-statement retry.
@@ -110,6 +107,18 @@ function num(name: string, fallback: number): number {
 
 const RUN = flag("run");
 const INCLUDE_CLOSED = flag("include-closed");
+/**
+ * Opt in to model enrichment. Off by default, which is how this script
+ * has always behaved.
+ *
+ * Deterministic extraction runs either way and runs first; the model is
+ * only ever asked about fields the rules left unknown, and
+ * `enhanceWithLlm` returns immediately with "Rules extraction left no
+ * gaps" when there are none. With no provider configured this flag
+ * changes nothing at all, so it is safe to pass unconditionally from a
+ * scheduled workflow.
+ */
+const WITH_LLM = flag("with-llm");
 const LIMIT = num("limit", Number.POSITIVE_INFINITY);
 const BATCH = num("batch", 25);
 const CONCURRENCY = num("concurrency", 2);
@@ -309,7 +318,7 @@ async function main() {
       const results = await Promise.all(
         slice.map((batch) =>
           resilient("batch", () =>
-            processBatch(batch, { store, rulesOnly: true }),
+            processBatch(batch, { store, rulesOnly: !WITH_LLM }),
           ).catch((error) => {
             // A whole batch failing is itself an outcome worth recording,
             // not a reason to abandon the drain. The listings in it keep

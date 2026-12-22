@@ -16,8 +16,8 @@
  */
 import "dotenv/config";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createScriptPrisma } from "./lib/db";
+
 
 import { resolveCountry } from "../src/server/ingestion/country";
 import { classifyIndiaRelevance } from "../src/server/ingestion/india-relevance";
@@ -28,9 +28,7 @@ import {
   simplifyRawUrl,
 } from "../src/server/ingestion/connectors/github-jobs";
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
-});
+const prisma = createScriptPrisma();
 
 interface Listing {
   title?: string;

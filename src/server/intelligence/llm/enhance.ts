@@ -329,6 +329,35 @@ export async function enhanceWithLlm(
       if (wait > 0) await sleep(wait);
     }
 
+    /*
+     * Claim the request immediately before making it.
+     *
+     * Inside the loop rather than outside, because a retry is a second
+     * request to the provider and has to be a second claim: the gate
+     * above runs once, so a single check could otherwise authorise
+     * `maxAttempts` calls. And `reserve()` rather than `check()`,
+     * because the gap between deciding and spending is exactly where two
+     * workers both pass a limit that only had room for one.
+     *
+     * A tracker with no `reserve()` falls back to the older behaviour
+     * rather than being bypassed.
+     */
+    let reserved = false;
+    if (budget) {
+      const claim = budget.reserve
+        ? await budget.reserve()
+        : await budget.check();
+      if (!claim.allowed) {
+        return {
+          intelligence: intel,
+          filled: [],
+          rejected: [],
+          skippedReason: `LLM budget: ${claim.reason}`,
+        };
+      }
+      reserved = Boolean(budget.reserve);
+    }
+
     const started = Date.now();
 
     try {
@@ -360,6 +389,8 @@ export async function enhanceWithLlm(
         usage,
         latencyMs: completion.latencyMs ?? Date.now() - started,
         status: parsed ? "ok" : "rejected",
+        // Already counted by reserve(); only the token totals are new.
+        reserved,
         error: completion.truncated
           ? "Completion truncated at the token ceiling"
           : parsed
@@ -391,6 +422,8 @@ export async function enhanceWithLlm(
         usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
         latencyMs: Date.now() - started,
         status: isRateLimit ? "rate-limited" : "error",
+        // A failed call still spent the attempt against the provider.
+        reserved,
         error: error instanceof Error ? error.message : String(error),
       });
 

@@ -23,8 +23,8 @@
  */
 import "dotenv/config";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createScriptPrisma } from "./lib/db";
+
 
 import {
   approvedEmployers,
@@ -54,9 +54,7 @@ import { classifyIndiaRelevance, tallyRelevance } from "../src/server/ingestion/
 import { runSync } from "../src/server/ingestion/pipeline";
 import { PrismaIngestionStore } from "../src/server/ingestion/store/prisma-store";
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
-});
+const prisma = createScriptPrisma();
 
 const promote = process.argv.includes("--promote");
 const crawl = process.argv.includes("--crawl");

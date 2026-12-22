@@ -22,8 +22,8 @@
  */
 import "dotenv/config";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createScriptPrisma } from "./lib/db";
+
 import IORedis from "ioredis";
 import { Queue, Worker } from "bullmq";
 
@@ -76,9 +76,7 @@ if (!DATABASE_URL || !REDIS_URL) {
   process.exit(1);
 }
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: DATABASE_URL }),
-});
+const prisma = createScriptPrisma();
 const redis = new IORedis(REDIS_URL, { maxRetriesPerRequest: null });
 
 const ingestionStore = new PrismaIngestionStore(prisma);

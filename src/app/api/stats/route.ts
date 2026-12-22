@@ -1,7 +1,6 @@
-import { NextResponse } from "next/server";
-
 import { createCatalog } from "@/server/catalog";
 import { getPrisma } from "@/server/db";
+import { privateJson } from "@/server/http/cache";
 import { getSessionUser } from "@/server/session";
 import { toUiStage } from "@/server/stages";
 
@@ -20,8 +19,19 @@ export async function GET() {
 
   const catalogStats = await catalog.stats();
 
+  /*
+   * Private on both branches, including this anonymous one.
+   *
+   * The body differs by session, and a shared cache keys on the URL
+   * alone: caching the anonymous response would serve `user: null` to
+   * someone who is signed in, and caching the authenticated one would
+   * publish their saved count, application stages and offer count to
+   * every visitor. The public catalogue totals in here are also served
+   * by `/api/sources`, which is cached — so nothing is lost by marking
+   * the whole of this route private.
+   */
   if (!user) {
-    return NextResponse.json({
+    return privateJson({
       catalog: {
         total: catalogStats.total,
         byType: catalogStats.byType,
@@ -67,7 +77,7 @@ export async function GET() {
   const advanced =
     (byStage.assessment ?? 0) + (byStage.interview ?? 0) + (byStage.offer ?? 0);
 
-  return NextResponse.json({
+  return privateJson({
     catalog: {
       total: catalogStats.total,
       byType: catalogStats.byType,
