@@ -8,7 +8,10 @@ import { createSafeHttpClient } from "@/server/net/safe-http-client";
 import { runExpiry, runSync } from "@/server/ingestion/pipeline";
 import { getConnector } from "@/server/ingestion/registry";
 import { createStore } from "@/server/ingestion/store";
-import { detectAts } from "@/server/ingestion/discovery/ats-detect";
+import {
+  detectAtsDetailed,
+  type DiscoveryOutcome,
+} from "@/server/ingestion/discovery/ats-detect";
 import {
   discoverCompanies,
   isSerpApiConfigured,
@@ -288,12 +291,23 @@ export function startDiscoveryWorker(): Worker | null {
  *
  * The board probe that follows goes to a hardcoded ATS host, and keeps the
  * ordinary client for its retries and rate limiting.
+ *
+ * Returns the full classification rather than a board or nothing: this is
+ * the interactive path, where the operator is owed the actual reason.
  */
-export async function discoverOne(careersUrl: string) {
+export async function discoverOne(careersUrl: string): Promise<DiscoveryOutcome> {
   const probeClient = createHttpClient({ minIntervalMs: 500 });
   const pageClient = createSafeHttpClient();
 
-  return detectAts(careersUrl, pageClient, async (sourceId, boardId) => {
+  return detectAtsDetailed(careersUrl, pageClient, async (sourceId, boardId) => {
+    /*
+     * A probe only ever reads. It asks the connector whether the board it
+     * was handed answers, and the connector's `probeBoard` is a GET
+     * against that ATS's public API — it cannot register a source, enable
+     * a connector, or touch source health. An unimplemented connector, or
+     * one with no probe, reports `ok: false` rather than being treated as
+     * confirmation.
+     */
     const connector = getConnector(sourceId);
     if (!connector?.probeBoard) return { ok: false };
     return connector.probeBoard(boardId, probeClient);

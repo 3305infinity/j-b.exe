@@ -94,6 +94,69 @@ interface Stats {
   }[];
 }
 
+/** One request's answer, mirroring `DiscoverResponse` on the server. */
+interface DiscoverResult {
+  requestedUrl: string;
+  checkedAt: string;
+  status:
+    | "detected"
+    | "opportunity_page"
+    | "unsupported_ats"
+    | "unreachable"
+    | "no_ats";
+  detected: boolean;
+  title: string;
+  message: string;
+  detection?: {
+    sourceId: string;
+    boardIdentifier: string;
+    confidence: number;
+    evidence: string;
+    verified?: boolean;
+    jobCount?: number;
+  };
+  platform?: {
+    sourceId: string;
+    label: string;
+    integrated: boolean;
+    accessRequirement: string | null;
+    blockerStatus: string | null;
+    reference?: string;
+  };
+  recorded: boolean;
+}
+
+/**
+ * The state of the discovery panel.
+ *
+ * A discriminated union rather than a result plus a boolean, because the
+ * bug being fixed here was precisely a stale result rendered as though it
+ * belonged to the request in flight. There is no state in which a result
+ * and a pending URL both exist.
+ */
+type DiscoverState =
+  | { phase: "idle" }
+  | { phase: "running"; url: string }
+  | { phase: "done"; result: DiscoverResult }
+  | { phase: "error"; url: string; message: string };
+
+/** How each outcome is coloured. Failure and "not a careers page" differ. */
+const DISCOVER_STYLE: Record<DiscoverResult["status"], string> = {
+  detected: "border-emerald-400/30 bg-emerald-400/[0.07]",
+  opportunity_page: "border-sky-400/30 bg-sky-400/[0.07]",
+  unsupported_ats: "border-amber-400/30 bg-amber-400/[0.07]",
+  unreachable: "border-amber-400/30 bg-amber-400/[0.07]",
+  no_ats: "border-line bg-foreground/[0.03]",
+};
+
+const DISCOVER_LABEL: Record<DiscoverResult["status"], string> = {
+  detected: "ATS detected",
+  opportunity_page: "Opportunity page",
+  unsupported_ats: "Unsupported ATS",
+  unreachable: "Could not read the page",
+  no_ats: "No ATS found",
+};
+
 const HEALTH_STYLE: Record<string, string> = {
   HEALTHY: "border-emerald-400/30 bg-emerald-400/10 text-ok",
   DEGRADED: "border-amber-400/30 bg-amber-400/10 text-warn",
@@ -134,7 +197,9 @@ export function AdminView() {
   const [loading, setLoading] = React.useState(true);
   const [syncing, setSyncing] = React.useState<string | null>(null);
   const [discoverUrl, setDiscoverUrl] = React.useState("");
-  const [discovering, setDiscovering] = React.useState(false);
+  const [discovery, setDiscovery] = React.useState<DiscoverState>({
+    phase: "idle",
+  });
 
   const [reloadToken, setReloadToken] = React.useState(0);
 
@@ -207,37 +272,52 @@ export function AdminView() {
   }
 
   async function discover() {
-    if (!discoverUrl.startsWith("http")) {
-      toast("Enter a full URL", "For example https://boards.greenhouse.io/vercel");
+    const url = discoverUrl.trim();
+    if (!/^https?:\/\/\S+$/i.test(url)) {
+      setDiscovery({
+        phase: "error",
+        url,
+        message:
+          "Enter a full http(s) URL — for example https://boards.greenhouse.io/vercel.",
+      });
       return;
     }
-    setDiscovering(true);
+
+    /*
+     * The previous result goes before the request does. Leaving it on
+     * screen while a new URL is in flight is how the last answer came to
+     * read as this one's.
+     */
+    setDiscovery({ phase: "running", url });
+
     try {
       const response = await fetch("/api/admin/discover", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ careersUrl: discoverUrl }),
+        body: JSON.stringify({ careersUrl: url }),
       });
       const data = await response.json();
 
-      if (!data.detected) {
-        toast("No ATS detected", data.message ?? "");
+      if (!response.ok) {
+        setDiscovery({
+          phase: "error",
+          url,
+          message: data.error ?? `The request failed with HTTP ${response.status}.`,
+        });
         return;
       }
 
-      const d = data.detection;
-      toast(
-        `Detected ${d.sourceId}`,
-        `Board "${d.boardIdentifier}", confidence ${d.confidence.toFixed(2)}${
-          d.verified ? `, verified with ${d.jobCount ?? "?"} jobs` : ", not verified"
-        }`,
-      );
-      setDiscoverUrl("");
-      load();
+      setDiscovery({ phase: "done", result: data as DiscoverResult });
+
+      // Only a recorded lead changes the saved list, so only then is the
+      // page worth refetching.
+      if (data.recorded) load();
     } catch (error) {
-      toast("Discovery failed", error instanceof Error ? error.message : String(error));
-    } finally {
-      setDiscovering(false);
+      setDiscovery({
+        phase: "error",
+        url,
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -365,8 +445,11 @@ export function AdminView() {
       <Card>
         <CardTitle icon={Search}>Company discovery</CardTitle>
         <p className="mt-2 text-[13px] text-muted">
-          Paste a careers page and the detector works out which ATS it runs on,
-          then probes the board to confirm it answers.
+          Paste a <strong className="font-medium text-foreground">company careers page</strong>{" "}
+          and the detector works out which ATS it runs on, then probes the board
+          to confirm it answers. A listing on a third-party platform — a
+          HackerEarth challenge, an Unstop competition, a LinkedIn post — is not
+          a careers page, and is reported as what it is.
         </p>
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
           <Input
@@ -378,15 +461,161 @@ export function AdminView() {
               if (e.key === "Enter") void discover();
             }}
           />
-          <Button onClick={() => void discover()} disabled={discovering}>
-            {discovering ? "Detecting…" : "Detect ATS"}
+          <Button
+            onClick={() => void discover()}
+            disabled={discovery.phase === "running"}
+          >
+            {discovery.phase === "running" ? "Detecting…" : "Detect ATS"}
           </Button>
         </div>
+
+        {/* This request's result, and nothing else. */}
+        {discovery.phase === "running" && (
+          <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-line bg-foreground/[0.03] p-3.5 text-[12.5px] text-muted">
+            <RefreshCw className="size-3.5 shrink-0 animate-spin" />
+            <span className="break-all">
+              Checking <span className="text-foreground">{discovery.url}</span>…
+            </span>
+          </div>
+        )}
+
+        {discovery.phase === "error" && (
+          <div className="mt-4 rounded-xl border border-rose-400/30 bg-rose-400/[0.07] p-3.5">
+            <div className="flex items-center gap-2">
+              <XCircle className="size-3.5 shrink-0 text-rose-300" />
+              <span className="text-[13px] font-medium text-foreground">
+                The detection request did not complete
+              </span>
+            </div>
+            <p className="mt-1.5 text-[12.5px] text-muted">{discovery.message}</p>
+            {discovery.url && (
+              <p className="mt-1.5 break-all text-[11.5px] text-muted-2">
+                {discovery.url}
+              </p>
+            )}
+          </div>
+        )}
+
+        {discovery.phase === "done" && (
+          <div
+            className={cn(
+              "mt-4 rounded-xl border p-3.5",
+              DISCOVER_STYLE[discovery.result.status],
+            )}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
+                {DISCOVER_LABEL[discovery.result.status]}
+              </span>
+              <span className="text-[13px] font-medium text-foreground">
+                {discovery.result.title}
+              </span>
+            </div>
+
+            <p className="mt-2 text-[12.5px] leading-relaxed text-muted">
+              {discovery.result.message}
+            </p>
+
+            {/* A detected board, with everything the probe actually saw. */}
+            {discovery.result.detection && (
+              <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-[12.5px] sm:grid-cols-2">
+                <div className="flex gap-2">
+                  <dt className="text-muted-2">ATS</dt>
+                  <dd className="font-medium text-foreground">
+                    {discovery.result.detection.sourceId}
+                  </dd>
+                </div>
+                <div className="flex gap-2">
+                  <dt className="text-muted-2">Board</dt>
+                  <dd className="break-all font-medium text-foreground">
+                    {discovery.result.detection.boardIdentifier}
+                  </dd>
+                </div>
+                <div className="flex gap-2">
+                  <dt className="text-muted-2">Confidence</dt>
+                  <dd className="font-medium text-foreground">
+                    {(discovery.result.detection.confidence * 100).toFixed(0)}%
+                  </dd>
+                </div>
+                <div className="flex gap-2">
+                  <dt className="text-muted-2">Probe</dt>
+                  <dd
+                    className={cn(
+                      "font-medium",
+                      discovery.result.detection.verified
+                        ? "text-ok"
+                        : "text-warn",
+                    )}
+                  >
+                    {discovery.result.detection.verified === undefined
+                      ? "not probed"
+                      : discovery.result.detection.verified
+                        ? `answered, ${discovery.result.detection.jobCount ?? 0} posting(s)`
+                        : "did not answer"}
+                  </dd>
+                </div>
+                <div className="flex gap-2 sm:col-span-2">
+                  <dt className="shrink-0 text-muted-2">Evidence</dt>
+                  <dd className="break-all text-muted">
+                    {discovery.result.detection.evidence}
+                  </dd>
+                </div>
+              </dl>
+            )}
+
+            {/* A third-party platform, described from the source registry. */}
+            {discovery.result.platform && (
+              <dl className="mt-3 space-y-1.5 text-[12.5px]">
+                <div className="flex gap-2">
+                  <dt className="shrink-0 text-muted-2">Platform</dt>
+                  <dd className="font-medium text-foreground">
+                    {discovery.result.platform.label}
+                    <span className="ml-1.5 font-normal text-muted-2">
+                      {discovery.result.platform.integrated
+                        ? "· integrated source"
+                        : `· not integrated${
+                            discovery.result.platform.blockerStatus
+                              ? ` (${discovery.result.platform.blockerStatus})`
+                              : ""
+                          }`}
+                    </span>
+                  </dd>
+                </div>
+                {discovery.result.platform.reference && (
+                  <div className="flex gap-2">
+                    <dt className="shrink-0 text-muted-2">Opportunity</dt>
+                    <dd className="break-all text-muted">
+                      {discovery.result.platform.reference}
+                      <span className="ml-1.5 text-muted-2">
+                        · read from the URL path, not verified against the page
+                      </span>
+                    </dd>
+                  </div>
+                )}
+                {discovery.result.platform.accessRequirement && (
+                  <div className="flex gap-2">
+                    <dt className="shrink-0 text-muted-2">Access</dt>
+                    <dd className="text-muted">
+                      {discovery.result.platform.accessRequirement}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            )}
+
+            <p className="mt-3 break-all text-[11.5px] text-muted-2">
+              {discovery.result.requestedUrl} · {relative(discovery.result.checkedAt)} ·{" "}
+              {discovery.result.recorded
+                ? "saved as a lead below"
+                : "nothing was saved, registered or enabled"}
+            </p>
+          </div>
+        )}
 
         {stats.discovered.length > 0 && (
           <div className="mt-5 space-y-2">
             <p className="text-[11.5px] font-semibold uppercase tracking-[0.12em] text-muted-2">
-              Discovered companies
+              Saved leads · every verified board found so far
             </p>
             {stats.discovered.map((d) => (
               <div
@@ -407,6 +636,13 @@ export function AdminView() {
               </div>
             ))}
           </div>
+        )}
+
+        {stats.discovered.length === 0 && (
+          <p className="mt-5 text-[12.5px] text-muted-2">
+            No leads saved yet. A board is saved here only once it has been
+            detected and confirmed to answer.
+          </p>
         )}
       </Card>
 

@@ -5,10 +5,38 @@ import { requireAdmin } from "@/server/session";
 import { BlockedAddressError, assertFetchableUrl } from "@/server/net/ip-rules";
 import { createStore } from "@/server/ingestion/store";
 import { discoverOne } from "@/server/workers/ingestion-worker";
+import { describeOutcome } from "@/server/ingestion/discovery/describe-outcome";
+import type { OutcomeDescription } from "@/server/ingestion/discovery/describe-outcome";
+import type { DiscoveryOutcome } from "@/server/ingestion/discovery/ats-detect";
 
 export const dynamic = "force-dynamic";
 
-/** Detects which ATS a careers page uses, and records it as a lead. */
+/**
+ * What the admin console renders for one detection request.
+ *
+ * `status` is the outcome's own, carried through rather than flattened, so
+ * the console can tell "this URL is an opportunity page" from "this careers
+ * page could not be read" from "this page has no ATS on it". `detected` is
+ * true only for a real board, and is what gates every write below.
+ */
+interface DiscoverResponse extends OutcomeDescription {
+  requestedUrl: string;
+  checkedAt: string;
+  status: DiscoveryOutcome["status"];
+  detected: boolean;
+  /** Whether this request wrote a lead. False for every non-detection. */
+  recorded: boolean;
+}
+
+/**
+ * Classify one URL, and record a lead only when a real board answered.
+ *
+ * Nothing on any other path writes. A failed, unreachable, unsupported or
+ * third-party URL cannot create a `DiscoveredCompany`, cannot register a
+ * `SourceBoard`, cannot enable a connector, and never touches source
+ * health — promotion to a real board is a separate, separately guarded
+ * step that an operator takes afterwards.
+ */
 export async function POST(request: Request) {
   // Administrators only. Before this, every handler under /api/admin
   // answered any caller on the internet.
@@ -19,7 +47,7 @@ export async function POST(request: Request) {
   if (limited) return limited;
 
   const body = await request.json().catch(() => ({}));
-  const careersUrl = typeof body.careersUrl === "string" ? body.careersUrl : "";
+  const careersUrl = typeof body.careersUrl === "string" ? body.careersUrl.trim() : "";
 
   /*
    * `startsWith("http")` was the whole check, which accepted `httpfoo://`,
@@ -40,15 +68,19 @@ export async function POST(request: Request) {
         error:
           error instanceof BlockedAddressError
             ? error.message
-            : "careersUrl must be a public http(s) URL",
+            : careersUrl
+              ? `"${careersUrl}" is not a public http(s) URL.`
+              : "A careers page URL is required.",
       },
       { status: 400 },
     );
   }
 
-  let detection;
+  const checkedAt = new Date().toISOString();
+
+  let outcome: DiscoveryOutcome;
   try {
-    detection = await discoverOne(careersUrl);
+    outcome = await discoverOne(careersUrl);
   } catch (error) {
     if (error instanceof BlockedAddressError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
@@ -56,26 +88,37 @@ export async function POST(request: Request) {
     throw error;
   }
 
-  if (!detection) {
-    return NextResponse.json({
-      detected: false,
-      message:
-        "No ATS detected. The page may use an unsupported ATS, or render its board client-side.",
-    });
-  }
-
-  if (detection.verified) {
+  /*
+   * The only write in this handler, and it is reached only by a board that
+   * was both identified and confirmed to answer. An identified-but-
+   * unverified board is reported to the operator and filed nowhere: the
+   * lead table is what promotion reads from, and a guess that failed its
+   * own probe has no business sitting in it.
+   */
+  let recorded = false;
+  if (outcome.status === "detected" && outcome.detection.verified) {
+    const d = outcome.detection;
     const store = await createStore();
     await store.recordDiscoveredCompany({
-      name: detection.boardIdentifier,
+      name: d.boardIdentifier,
       careersUrl,
-      detectedAts: detection.sourceId,
-      detectedBoardId: detection.boardIdentifier,
-      confidence: detection.confidence,
+      detectedAts: d.sourceId,
+      detectedBoardId: d.boardIdentifier,
+      confidence: d.confidence,
       discoveredVia: "manual",
-      evidence: detection.evidence,
+      evidence: d.evidence,
     });
+    recorded = true;
   }
 
-  return NextResponse.json({ detected: true, detection });
+  const response: DiscoverResponse = {
+    requestedUrl: careersUrl,
+    checkedAt,
+    status: outcome.status,
+    detected: outcome.status === "detected",
+    recorded,
+    ...describeOutcome(outcome),
+  };
+
+  return NextResponse.json(response);
 }

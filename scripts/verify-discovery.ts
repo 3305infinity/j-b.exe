@@ -27,6 +27,12 @@ import {
   type LeadEvidence,
   type LeadRecord,
 } from "../src/server/discovery/leads";
+import {
+  detectAts,
+  detectAtsDetailed,
+  detectOpportunityPlatform,
+} from "../src/server/ingestion/discovery/ats-detect";
+import { describeOutcome } from "../src/server/ingestion/discovery/describe-outcome";
 import { candidateSlugs, probeCompany } from "../src/server/ingestion/discovery/board-probe";
 import { createHttpClient } from "../src/server/ingestion/http";
 import { MemoryIngestionStore } from "../src/server/ingestion/store/memory-store";
@@ -76,6 +82,343 @@ function lead(
 }
 
 /* ------------------------------------------------------------------ */
+
+/**
+ * What one URL is, as the admin console asks it.
+ *
+ * The bug: `detectAts` answered `null` for an unreadable page, an
+ * unsupported ATS, a careers page with nothing on it, and a HackerEarth
+ * challenge page — and the console printed "No ATS detected" for all four.
+ * For the last one that sentence describes a careers-page lookup that
+ * never happened. These tests are about the four staying apart.
+ */
+async function classification() {
+  section("URL classification");
+
+  /** An HTTP client over a scripted page, so no network is touched. */
+  function serving(page: string | Error) {
+    const fetchImpl = (async () => {
+      if (page instanceof Error) throw page;
+      return new Response(page, {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    }) as unknown as typeof fetch;
+    return createHttpClient({ minIntervalMs: 0, maxRetries: 0, fetchImpl });
+  }
+
+  /** Fails the test if the page is fetched at all. */
+  const neverFetches = serving(
+    new Error("the page was fetched when it should not have been"),
+  );
+
+  /* -- Company careers pages on a supported ATS ---------------------- */
+
+  const greenhouse = await detectAtsDetailed(
+    "https://boards.greenhouse.io/vercel",
+    neverFetches,
+  );
+  check(
+    "a Greenhouse board URL is detected from the URL alone",
+    greenhouse.status === "detected" &&
+      greenhouse.detection.sourceId === "greenhouse" &&
+      greenhouse.detection.boardIdentifier === "vercel",
+    greenhouse.status,
+  );
+
+  const lever = await detectAtsDetailed(
+    "https://jobs.lever.co/leverdemo",
+    neverFetches,
+  );
+  check(
+    "a Lever board URL is detected",
+    lever.status === "detected" && lever.detection.sourceId === "lever",
+    lever.status,
+  );
+
+  const workday = await detectAtsDetailed(
+    "https://cisco.wd5.myworkdayjobs.com/en-US/Cisco_Careers",
+    neverFetches,
+  );
+  check(
+    "a Workday board URL yields all three coordinates",
+    workday.status === "detected" &&
+      workday.detection.boardIdentifier === "cisco:wd5:Cisco_Careers",
+    workday.status === "detected" ? workday.detection.boardIdentifier : workday.status,
+  );
+
+  /* -- Third-party opportunity pages --------------------------------- */
+
+  const hackerearth = await detectAtsDetailed(
+    "https://www.hackerearth.com/challenges/competitive/blue-vonder-software-development-engineer-hiring-challenge/",
+    neverFetches,
+  );
+  check(
+    "a HackerEarth challenge is an opportunity page, not a failed lookup",
+    hackerearth.status === "opportunity_page",
+    hackerearth.status,
+  );
+  check(
+    "and it is attributed to the HackerEarth source in the catalogue",
+    hackerearth.status === "opportunity_page" &&
+      hackerearth.sourceId === "hackerearth" &&
+      hackerearth.label === "HackerEarth",
+  );
+  check(
+    "the URL's own slug is carried verbatim, and no company name is invented",
+    hackerearth.status === "opportunity_page" &&
+      hackerearth.reference ===
+        "blue-vonder-software-development-engineer-hiring-challenge" &&
+      !("companyName" in hackerearth),
+    hackerearth.status === "opportunity_page" ? hackerearth.reference : "",
+  );
+
+  const unstop = await detectAtsDetailed(
+    "https://unstop.com/competitions/some-competition-123456",
+    neverFetches,
+  );
+  check(
+    "an Unstop opportunity is an opportunity page",
+    unstop.status === "opportunity_page" && unstop.sourceId === "unstop",
+    unstop.status,
+  );
+
+  const devfolio = await detectAtsDetailed(
+    "https://devfolio.co/projects/example-1234",
+    neverFetches,
+  );
+  check(
+    "a Devfolio page is an opportunity page",
+    devfolio.status === "opportunity_page" && devfolio.sourceId === "devfolio",
+    devfolio.status,
+  );
+
+  const linkedin = await detectAtsDetailed(
+    "https://www.linkedin.com/jobs/view/4000000000/",
+    neverFetches,
+  );
+  check(
+    "a LinkedIn job post is an opportunity page, not a careers page",
+    linkedin.status === "opportunity_page" && linkedin.sourceId === "linkedin",
+    linkedin.status,
+  );
+
+  check(
+    "every platform in the registry resolves to a labelled catalogue source",
+    [
+      "https://www.hackerearth.com/challenges/x/",
+      "https://unstop.com/jobs",
+      "https://in.indeed.com/viewjob?jk=1",
+      "https://www.naukri.com/job-listings-x",
+      "https://internshala.com/internship/detail/x",
+    ].every((u) => {
+      const hit = detectOpportunityPlatform(u);
+      return hit !== null && hit.label.length > 0 && hit.label !== hit.platform.sourceId;
+    }),
+  );
+
+  /*
+   * The reason the platform check runs before the HTML pass. These pages
+   * link out to the real boards of the companies running a challenge, and
+   * reading one off would file another company's jobs under HackerEarth.
+   */
+  const embedded = await detectAtsDetailed(
+    "https://www.hackerearth.com/challenges/hiring/acme-hiring-challenge/",
+    serving('<a href="https://boards.greenhouse.io/someothercompany">Apply</a>'),
+  );
+  check(
+    "a platform page is never read for somebody else's board",
+    embedded.status === "opportunity_page",
+    embedded.status,
+  );
+
+  /* -- Recognised but unaddressable ---------------------------------- */
+
+  const site = await detectAtsDetailed(
+    "https://wd3.myworkdaysite.com/recruiting/acme/AcmeCareers",
+    neverFetches,
+  );
+  check(
+    "a myworkdaysite.com board is reported as an unsupported Workday variant",
+    site.status === "unsupported_ats" && site.ats === "workday",
+    site.status,
+  );
+  check(
+    "and the reason names the addressable host to try instead",
+    site.status === "unsupported_ats" && /myworkdayjobs\.com/.test(site.detail),
+  );
+
+  /* -- Company careers pages read from the page body ------------------ */
+
+  const embeddedBoard = await detectAtsDetailed(
+    "https://acme.example.com/careers",
+    serving(
+      '<iframe src="https://boards.greenhouse.io/acmecorp"></iframe>' +
+        '<script src="https://boards.greenhouse.io/embed/job_board/js?for=acmecorp"></script>',
+    ),
+  );
+  check(
+    "a company page that embeds a board is detected from its HTML",
+    embeddedBoard.status === "detected" &&
+      embeddedBoard.detection.boardIdentifier === "acmecorp",
+    embeddedBoard.status,
+  );
+
+  const nothing = await detectAtsDetailed(
+    "https://acme.example.com/careers",
+    serving("<html><body>We are hiring! Email us.</body></html>"),
+  );
+  check(
+    "a careers page with no ATS on it says so, and says how much it read",
+    nothing.status === "no_ats" && /bytes of HTML/.test(nothing.detail),
+    nothing.status,
+  );
+
+  /* -- Unreadable ----------------------------------------------------- */
+
+  const dead = await detectAtsDetailed(
+    "https://acme.example.com/careers",
+    serving(new Error("connect ETIMEDOUT 203.0.113.1:443")),
+  );
+  check(
+    "a page that cannot be fetched is 'unreachable', not 'no ATS'",
+    dead.status === "unreachable",
+    dead.status,
+  );
+  check(
+    "and the actual transport error is carried through, not a generic sentence",
+    dead.status === "unreachable" && /ETIMEDOUT/.test(dead.detail),
+    dead.status === "unreachable" ? dead.detail : "",
+  );
+
+  /* -- Probing -------------------------------------------------------- */
+
+  const refusing = (async () => ({ ok: false })) as (
+    s: string,
+    b: string,
+  ) => Promise<{ ok: boolean; jobCount?: number }>;
+
+  const unverified = await detectAtsDetailed(
+    "https://boards.greenhouse.io/doesnotexist",
+    neverFetches,
+    refusing,
+  );
+  check(
+    "a board that fails its probe is reported unverified, not detected-and-fine",
+    unverified.status === "detected" &&
+      unverified.detection.verified === false &&
+      unverified.detection.confidence <= 0.3,
+    unverified.status === "detected"
+      ? `confidence ${unverified.detection.confidence}`
+      : unverified.status,
+  );
+
+  const confirmed = await detectAtsDetailed(
+    "https://boards.greenhouse.io/vercel",
+    neverFetches,
+    async () => ({ ok: true, jobCount: 42 }),
+  );
+  check(
+    "a board that answers carries the count the probe actually saw",
+    confirmed.status === "detected" &&
+      confirmed.detection.verified === true &&
+      confirmed.detection.jobCount === 42,
+  );
+
+  /* -- The narrowing adapter, which the sweeps still use -------------- */
+
+  for (const [label, url] of [
+    ["a HackerEarth challenge", "https://www.hackerearth.com/challenges/x/"],
+    ["a myworkdaysite board", "https://wd3.myworkdaysite.com/recruiting/a/b"],
+  ] as const) {
+    check(
+      `detectAts() still returns null for ${label}`,
+      (await detectAts(url, neverFetches)) === null,
+    );
+  }
+  check(
+    "and still returns the board for a careers URL that has one",
+    (await detectAts("https://jobs.ashbyhq.com/ramp", neverFetches))
+      ?.boardIdentifier === "ramp",
+  );
+
+  /*
+   * Requirement in one line: only a detected *and* verified board is ever
+   * eligible to be written. Everything else carries no detection at all,
+   * so there is nothing for the route to record even by mistake.
+   */
+  for (const outcome of [hackerearth, unstop, site, dead, nothing, linkedin]) {
+    check(
+      `a '${outcome.status}' outcome carries no board to record`,
+      !("detection" in outcome),
+    );
+  }
+
+  /* -- What the operator actually reads ------------------------------- */
+
+  section("What the console says about each outcome");
+
+  const said = describeOutcome(hackerearth);
+  check(
+    "a HackerEarth challenge is not described as a failed ATS lookup",
+    !/no ats detected/i.test(`${said.title} ${said.message}`),
+    said.title,
+  );
+  check(
+    "it is described as an opportunity page, not a careers page",
+    /not a company careers page/i.test(said.message),
+  );
+  check(
+    "it says plainly that nothing failed",
+    /nothing failed here/i.test(said.message),
+  );
+  check(
+    "the platform's integration status comes from the source registry",
+    said.platform?.blockerStatus === "partnership-required" &&
+      said.platform.integrated === false,
+    said.platform?.blockerStatus ?? "none",
+  );
+  check(
+    "and it states that no company name was determined, rather than guessing one",
+    /was not identified/i.test(said.message) &&
+      !/blue vonder/i.test(said.message),
+  );
+  check(
+    "no board URL is invented for an opportunity page",
+    said.detection === undefined && !/greenhouse|lever|ashby/i.test(said.message),
+  );
+
+  const unreadable = describeOutcome(dead);
+  check(
+    "an unreadable page reports the transport error and says so is not 'no ATS'",
+    /ETIMEDOUT/.test(unreadable.message) &&
+      /not the same as the\s+page having no ATS/i.test(
+        unreadable.message.replace(/\s+/g, " "),
+      ),
+    unreadable.title,
+  );
+
+  const unverifiedSaid = describeOutcome(unverified);
+  check(
+    "an unverified board says it was not recorded",
+    /has not been recorded/i.test(unverifiedSaid.message),
+    unverifiedSaid.title,
+  );
+
+  const confirmedSaid = describeOutcome(confirmed);
+  check(
+    "a verified board reports the count the probe saw, not a claim",
+    /42 posting/.test(confirmedSaid.message),
+    confirmedSaid.message,
+  );
+
+  const siteSaid = describeOutcome(site);
+  check(
+    "an unaddressable Workday variant is named as Workday, not as nothing",
+    /workday/i.test(siteSaid.title),
+    siteSaid.title,
+  );
+}
 
 async function grading() {
   section("Lead grading");
@@ -588,6 +931,7 @@ async function indiaRelevance() {
 async function main() {
   console.log("Discovery, grading, promotion and the crawler bridge\n");
 
+  await classification();
   await grading();
   await guardFromStoredJson();
   await storePromotion();
