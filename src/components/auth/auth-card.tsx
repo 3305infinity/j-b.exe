@@ -71,9 +71,9 @@ export function Notice({
       <Icon
         className={cn(
           "mt-0.5 size-4 shrink-0",
-          tone === "error" && "text-rose-300",
-          tone === "success" && "text-emerald-300",
-          tone === "info" && "text-muted-2",
+          tone === "error" && "text-danger",
+          tone === "success" && "text-ok",
+          tone === "info" && "text-muted",
         )}
       />
       <div className="min-w-0 text-[12.5px] leading-relaxed">
@@ -81,8 +81,8 @@ export function Notice({
           <p
             className={cn(
               "font-medium",
-              tone === "error" && "text-rose-200",
-              tone === "success" && "text-emerald-200",
+              tone === "error" && "text-danger-strong",
+              tone === "success" && "text-ok",
               tone === "info" && "text-foreground",
             )}
           >
@@ -95,20 +95,69 @@ export function Notice({
   );
 }
 
-/** A labelled field with its own error slot. */
+/**
+ * A labelled field with its own error slot.
+ *
+ * The label is a real, persistent `<label>` rather than a placeholder.
+ * Placeholder-as-label disappears the moment the user types, which leaves
+ * anyone who looks away mid-form — or who is using autofill, or a screen
+ * magnifier — with an unlabelled box.
+ *
+ * ## The aria wiring is the point
+ *
+ * The hint and error used to render as loose paragraphs that no assistive
+ * technology connected to the input: a screen reader announced "Email,
+ * edit text" and nothing about what had gone wrong. The control is now
+ * cloned with `aria-invalid` and an `aria-describedby` pointing at
+ * whichever of hint/error/extra description is actually present, so the
+ * error is read out as part of the field.
+ *
+ * `describedBy` lets a caller attach something it renders itself — the
+ * password checklist, which has to live outside this component because it
+ * sits below the show/hide control.
+ */
 export function Field({
   label,
   htmlFor,
   hint,
   error,
+  describedBy,
   children,
 }: {
   label: string;
   htmlFor: string;
   hint?: string;
   error?: string;
+  /** Extra element ids to announce with the field. */
+  describedBy?: string;
   children: React.ReactNode;
 }) {
+  const errorId = `${htmlFor}-error`;
+  const hintId = `${htmlFor}-hint`;
+
+  const described =
+    [error ? errorId : null, hint ? hintId : null, describedBy || null]
+      .filter(Boolean)
+      .join(" ") || undefined;
+
+  /*
+   * Only a single element child can carry these. Anything else (a
+   * fragment, a string) is rendered untouched rather than crashing — the
+   * aria wiring is an improvement, not a precondition.
+   */
+  const control = React.isValidElement(children)
+    ? React.cloneElement(
+        children as React.ReactElement<{
+          "aria-invalid"?: boolean;
+          "aria-describedby"?: string;
+        }>,
+        {
+          "aria-invalid": error ? true : undefined,
+          "aria-describedby": described,
+        },
+      )
+    : children;
+
   return (
     <div>
       <label
@@ -117,11 +166,15 @@ export function Field({
       >
         {label}
       </label>
-      {children}
+      {control}
       {error ? (
-        <p className="mt-1.5 text-[11.5px] text-rose-300">{error}</p>
+        <p id={errorId} className="mt-1.5 text-[11.5px] text-danger">
+          {error}
+        </p>
       ) : hint ? (
-        <p className="mt-1.5 text-[11.5px] text-muted-2">{hint}</p>
+        <p id={hintId} className="mt-1.5 text-[11.5px] text-muted">
+          {hint}
+        </p>
       ) : null}
     </div>
   );

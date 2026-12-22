@@ -91,6 +91,27 @@ function Chip({
   );
 }
 
+/**
+ * Short names for the three steps, and what each one is for.
+ *
+ * The header used to show three identical bars and "Step 1 of 3". Bars
+ * for done and current were painted the same colour, so the indicator
+ * said how far along you were and nothing about where you were; and
+ * because the upcoming steps were unnamed, "of 3" was a demand for two
+ * unknown quantities. An expert review on 2026-12-22 read the first
+ * marker as merely "selected", which is exactly what it looked like.
+ *
+ * Naming them is the whole fix: two more steps you can see the shape of
+ * are a short form, and two you cannot are an interrogation.
+ */
+const STEP_NAMES = ["About you", "Your skills", "What you want"] as const;
+
+const STEP_PURPOSE = [
+  "where you study, so batch and branch requirements can be checked",
+  "what you can do, so matches are about your skills",
+  "the kind of opportunity you want, so the best ones come first",
+] as const;
+
 function StepHeader({
   step,
   total,
@@ -102,20 +123,60 @@ function StepHeader({
   title: string;
   description: string;
 }) {
+  const nextName = STEP_NAMES[step + 1];
+  const nextPurpose = STEP_PURPOSE[step + 1];
+
   return (
     <div>
-      <div className="flex items-center gap-1.5" aria-hidden="true">
-        {Array.from({ length: total }).map((_, i) => (
-          <span
-            key={i}
-            className={cn(
-              "h-1 flex-1 rounded-full transition-colors",
-              i <= step ? "bg-brand" : "bg-foreground/[0.08]",
-            )}
-          />
-        ))}
-      </div>
-      <p className="mt-4 text-[11.5px] uppercase tracking-[0.1em] text-muted-2">
+      {/*
+        An ordered list rather than decorative bars, so the sequence is
+        real to a screen reader too. Each state is carried by text in the
+        list item, not only by colour — `aria-current="step"` marks where
+        the user is, and the done/current/upcoming words are read out.
+      */}
+      <ol className="flex items-start gap-1.5">
+        {Array.from({ length: total }).map((_, i) => {
+          const done = i < step;
+          const current = i === step;
+
+          return (
+            <li
+              key={i}
+              aria-current={current ? "step" : undefined}
+              className="min-w-0 flex-1"
+            >
+              <span
+                className={cn(
+                  "block rounded-full transition-colors",
+                  // Current is twice the height of the others, so the step
+                  // you are on is distinguishable from the ones you have
+                  // finished without relying on the colour difference.
+                  current ? "h-1.5 bg-brand" : "h-1",
+                  done && "bg-brand/50",
+                  !done && !current && "bg-foreground/[0.08]",
+                )}
+              />
+              <span
+                className={cn(
+                  "mt-1.5 block truncate text-[10.5px] leading-tight",
+                  current
+                    ? "font-semibold text-foreground"
+                    : done
+                      ? "text-muted"
+                      : "text-muted-2",
+                )}
+              >
+                {STEP_NAMES[i] ?? `Step ${i + 1}`}
+              </span>
+              <span className="sr-only">
+                {done ? " — completed" : current ? " — current step" : " — not started"}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+
+      <p className="mt-4 text-[11.5px] uppercase tracking-[0.1em] text-muted">
         Step {step + 1} of {total}
       </p>
       <h1 className="mt-1 text-[21px] font-semibold leading-tight text-foreground">
@@ -124,6 +185,23 @@ function StepHeader({
       <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted">
         {description}
       </p>
+
+      {/*
+        What is still ahead, named. Every step is skippable, which is
+        worth saying here rather than only on the button — the cost of
+        continuing is the thing a person is weighing at this point.
+      */}
+      {nextName ? (
+        <p className="mt-2.5 text-[12px] leading-relaxed text-muted">
+          Next:{" "}
+          <span className="font-medium text-foreground">{nextName}</span> —{" "}
+          {nextPurpose}. Every step can be skipped.
+        </p>
+      ) : (
+        <p className="mt-2.5 text-[12px] leading-relaxed text-muted">
+          Last step. You can change any of this later in your profile.
+        </p>
+      )}
     </div>
   );
 }

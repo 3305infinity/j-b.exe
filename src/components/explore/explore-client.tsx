@@ -27,6 +27,7 @@ import {
   useResetOnChange,
 } from "@/hooks/use-debounced-field";
 import { useFilters, type Filters } from "@/hooks/use-filters";
+import { useSlowLoad } from "@/hooks/use-slow-load";
 import { fetcher, type JobsResponse } from "@/lib/api";
 import { cn, pluralize } from "@/lib/utils";
 
@@ -110,6 +111,14 @@ export function ExploreClient() {
   // visible and dimmed instead of flashing an empty page.
   const showSkeleton = isLoading && !data;
   const refreshing = isValidating && Boolean(data);
+
+  /*
+   * A request that hangs produces no error, so without this the skeleton
+   * is the final state of the page and "Searching…" is a promise nothing
+   * ever keeps. After eight seconds the page says so and offers a retry —
+   * it does not claim the request failed, because it has not.
+   */
+  const slow = useSlowLoad(showSkeleton || refreshing);
 
   return (
     <div className="space-y-6">
@@ -222,7 +231,11 @@ export function ExploreClient() {
           {!error && (
             <p className="text-[13px] text-muted" aria-live="polite">
               {showSkeleton ? (
-                "Searching…"
+                slow ? (
+                  "Still searching — this is taking longer than usual."
+                ) : (
+                  "Searching…"
+                )
               ) : (
                 <>
                   {/*
@@ -277,6 +290,27 @@ export function ExploreClient() {
                 </Button>
               }
             />
+          )}
+
+          {/*
+            A way out of a load that is not going to finish. Offered
+            alongside the skeleton rather than replacing it, because the
+            request may still land — this adds an option, it does not
+            declare a failure.
+          */}
+          {slow && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-foreground/[0.03] p-3.5 text-[12.5px] text-muted"
+            >
+              <span className="min-w-0 flex-1">
+                The search has not come back yet. Your connection may be slow,
+                or the server may be busy.
+              </span>
+              <Button size="sm" variant="secondary" onClick={() => mutate()}>
+                Retry
+              </Button>
+            </div>
           )}
 
           {showSkeleton && (

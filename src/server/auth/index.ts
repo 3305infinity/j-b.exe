@@ -5,6 +5,10 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
 
 import { allowedOrigins, isLocalOrigin, selfOriginFrom } from "@/lib/origin";
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+} from "@/lib/password-rules";
 import { SITE } from "@/lib/site";
 import { getPrisma } from "@/server/db";
 import { sendEmail } from "@/server/auth/email";
@@ -132,9 +136,12 @@ export const auth = betterAuth({
      * on a phone keyboard is the real upper bound. Length is checked again
      * server-side by Better Auth itself, so a client that skips validation
      * gains nothing.
+     *
+     * Imported rather than written here so the sign-up form's live
+     * checklist cannot promise a different rule from the one enforced.
      */
-    minPasswordLength: 8,
-    maxPasswordLength: 128,
+    minPasswordLength: PASSWORD_MIN_LENGTH,
+    maxPasswordLength: PASSWORD_MAX_LENGTH,
 
     /**
      * Sign-in is allowed before the address is verified.
@@ -228,9 +235,33 @@ export const auth = betterAuth({
     max: 30,
     customRules: {
       "/sign-in/email": { window: 60, max: envInt("AUTH_SIGNIN_MAX", 5, 1, 50) },
+      /*
+       * Sign-up: ten per ten minutes, per IP.
+       *
+       * This was five per *hour*, and a live usability test on 2026-12-22
+       * failed because of it: three of five testers were refused. Better
+       * Auth keys this bucket on the client IP and the path
+       * (`createRateLimitKey(ip, path)`), so a shared NAT — an office, a
+       * campus, a café, a hostel — is one bucket. Five accounts an hour is
+       * not an abuse ceiling for a network; it is an abuse ceiling for a
+       * household, applied to a building.
+       *
+       * The window matters as much as the ceiling. An hour-long window
+       * means a legitimate user who loses the race has no recovery path
+       * inside any realistic session, which is how "try again later"
+       * becomes "give up". Ten minutes is a wait somebody will actually
+       * sit through, and the retry time is now shown to them (see
+       * `retryAfterSeconds` in lib/auth-client).
+       *
+       * Sixty sign-ups an hour from one address is still a low ceiling —
+       * Better Auth's own default for this path is three per ten seconds,
+       * which is 1,080 — and account farming has to get past email
+       * verification regardless. Raise it on a test host; it cannot be
+       * switched off.
+       */
       "/sign-up/email": {
-        window: envInt("AUTH_SIGNUP_WINDOW", 60 * 60, 60, 86_400),
-        max: envInt("AUTH_SIGNUP_MAX", 5, 1, 200),
+        window: envInt("AUTH_SIGNUP_WINDOW", 600, 60, 86_400),
+        max: envInt("AUTH_SIGNUP_MAX", 10, 1, 200),
       },
       "/request-password-reset": {
         window: 60 * 15,

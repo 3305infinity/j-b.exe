@@ -2,12 +2,15 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Bookmark, Menu, Moon, Sun, X } from "lucide-react";
+import { Bookmark, Menu, Moon, Sun } from "lucide-react";
+
+import { usePathname } from "next/navigation";
 
 import { useAuth } from "@/hooks/use-auth";
 import { useSaved } from "@/hooks/use-saved";
 import { useTheme } from "@/hooks/use-theme";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogTitle, SheetContent } from "@/components/ui/dialog";
 import { UserMenu } from "@/components/app/topbar";
 import { LogoTile } from "@/components/ui/logo";
 import { SITE } from "@/lib/site";
@@ -23,6 +26,7 @@ const NAV_LINKS = [
 export function SiteHeader() {
   const [scrolled, setScrolled] = React.useState(false);
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const pathname = usePathname();
 
   const { theme, toggleTheme } = useTheme();
   const { count } = useSaved();
@@ -35,13 +39,25 @@ export function SiteHeader() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  // Lock body scroll while the mobile sheet is open.
-  React.useEffect(() => {
-    document.body.style.overflow = menuOpen ? "hidden" : "";
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [menuOpen]);
+  /*
+   * A route change closes the menu.
+   *
+   * Every link inside it also closes it on the way out, so this is the
+   * backstop for the ways a navigation can happen without one: the back
+   * button, a redirect, a link somewhere else on the page. An overlay
+   * that survives into the next route is one that nothing on that route
+   * knows how to close.
+   *
+   * Adjusted during render rather than in an effect. React re-runs this
+   * component before touching the DOM, so the menu is never painted open
+   * on the new route — an effect would show one frame of it first — and
+   * there is no cascading second render.
+   */
+  const [lastPath, setLastPath] = React.useState(pathname);
+  if (lastPath !== pathname) {
+    setLastPath(pathname);
+    setMenuOpen(false);
+  }
 
   return (
     <header
@@ -129,18 +145,34 @@ export function SiteHeader() {
 
           <button
             type="button"
-            onClick={() => setMenuOpen((v) => !v)}
-            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            onClick={() => setMenuOpen(true)}
+            aria-label="Open menu"
             aria-expanded={menuOpen}
+            aria-haspopup="dialog"
             className="grid size-9 place-items-center rounded-lg border border-line text-muted transition-colors hover:text-foreground lg:hidden"
           >
-            {menuOpen ? <X className="size-[18px]" /> : <Menu className="size-[18px]" />}
+            <Menu className="size-[18px]" aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      {menuOpen && (
-        <div className="animate-pop border-t border-line bg-background/95 px-5 pb-6 pt-3 backdrop-blur-xl lg:hidden">
+      {/*
+        The same sheet primitive the signed-in app's mobile nav uses.
+
+        It replaces a hand-rolled panel that was rendered inside this
+        `fixed` header and locked body scroll by hand. That panel had no
+        way to close except the toggle: tapping outside it did nothing,
+        Escape did nothing, and the scroll lock stayed on — so once it was
+        open, the page under it was unscrollable and largely untappable,
+        which is what a mobile tester reported on 2026-12-22. Radix brings
+        outside-click, Escape, focus trapping, focus restoration and a
+        scroll lock that is actually released, none of which is worth
+        re-implementing here.
+      */}
+      <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
+        <SheetContent side="right" className="w-[min(320px,88vw)] p-5 pt-14">
+          <DialogTitle className="sr-only">Menu</DialogTitle>
+
           <nav className="flex flex-col">
             {NAV_LINKS.map((link) => (
               <a
@@ -153,13 +185,14 @@ export function SiteHeader() {
               </a>
             ))}
           </nav>
+
           <div className="mt-5 flex flex-col gap-2">
             <Button asChild className="w-full" onClick={() => setMenuOpen(false)}>
               <Link href={isSignedIn ? "/dashboard" : "/signup"}>
                 {isSignedIn ? "Go to dashboard" : "Create an account"}
               </Link>
             </Button>
-            {isSignedIn && (
+            {isSignedIn ? (
               <Button
                 asChild
                 variant="secondary"
@@ -168,8 +201,7 @@ export function SiteHeader() {
               >
                 <Link href="/profile">Your profile</Link>
               </Button>
-            )}
-            {!isSignedIn && (
+            ) : (
               <Button
                 asChild
                 variant="secondary"
@@ -188,8 +220,8 @@ export function SiteHeader() {
               <Link href="/explore">Browse without an account</Link>
             </Button>
           </div>
-        </div>
-      )}
+        </SheetContent>
+      </Dialog>
     </header>
   );
 }

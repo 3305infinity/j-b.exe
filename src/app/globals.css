@@ -21,8 +21,19 @@
   --surface-2: #f6f4fb;
   --surface-3: #ece7f7;
 
-  --muted: #5e5a6b;
-  --muted-2: #87829a;
+  /*
+    Both carry hint text, placeholders and secondary labels, so both are
+    normal body copy and both owe WCAG AA's 4.5:1 — not the 3:1 that
+    applies only to large text and non-text UI.
+
+    --muted-2 was #87829a, which measures 3.69:1 on white. That is the
+    3.7:1 a usability audit flagged on 2026-12-22, and it was applied to
+    exactly the text that can least afford it: form hints and
+    placeholders. The step below it clears AA on white and on surface-2.
+    Figures are against --background.
+  */
+  --muted: #5e5a6b; /* 6.67 */
+  --muted-2: #6b6678; /* 5.53 — was #87829a at 3.69, which failed AA */
 
   --line: rgb(26 11 46 / 0.12);
   --line-strong: rgb(26 11 46 / 0.19);
@@ -47,8 +58,22 @@
   --grid-line: rgb(0 0 0 / 0.045);
 
   /* Semantic accents. Darker shades so they stay legible on light surfaces. */
-  --ok: #047857;
-  --warn: #b45309;
+  --ok: #047857; /* 5.48 */
+  /*
+    Was #b45309, which clears AA on white (5.02) but not on the deepest
+    panel, surface-3 (4.15). A token has to hold on every surface it is
+    actually painted on, not just the lightest one.
+  */
+  --warn: #a3480b; /* 6.02 on background, 4.97 on surface-3 */
+  /*
+    Error text had no token, so forms reached for Tailwind's rose-300 and
+    rose-200 directly. Those are dark-theme values: on white they measure
+    1.89:1 and 1.41:1, which means every field error and every error
+    notice was effectively invisible in light mode. A token, so the two
+    themes can hold different steps of the same colour.
+  */
+  --danger: #be123c; /* 6.29 */
+  --danger-strong: #9f1239; /* 8.04 — notice headings */
 
   /* Per-category accents, used for the category tile icons. */
   --cat-sky: #0284c7;
@@ -91,8 +116,14 @@
   --surface-2: #1a1724;
   --surface-3: #231f30;
 
-  --muted: #9b96ab; /* 6.98 on the background */
-  --muted-2: #7a748d; /* 4.48 */
+  --muted: #9b96ab; /* 6.92 on the background */
+  /*
+    Was #7a748d. Measured 4.44 on the background and 3.95 on surface-2,
+    so it failed AA everywhere it was actually used — hints, placeholders
+    and secondary labels all sit on a surface, not on the background.
+    This step clears 4.5 on all three.
+  */
+  --muted-2: #8f89a4; /* 5.92 on background, 5.27 on surface-2 */
 
   --line: rgb(255 255 255 / 0.1);
   --line-strong: rgb(255 255 255 / 0.18);
@@ -121,8 +152,10 @@
   --grid-line: rgb(255 255 255 / 0.035);
 
   /* Lighter shades for the same accents on dark surfaces. */
-  --ok: #6ee7b7;
-  --warn: #fcd34d;
+  --ok: #6ee7b7; /* 12.99 */
+  --warn: #fcd34d; /* 13.73 */
+  --danger: #fda4af; /* 10.47 */
+  --danger-strong: #fecdd3; /* 14.03 */
 
   --cat-sky: #7dd3fc;
   --cat-indigo: #a5b4fc;
@@ -160,6 +193,8 @@
 
   --color-ok: var(--ok);
   --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --color-danger-strong: var(--danger-strong);
 
   --color-cat-sky: var(--cat-sky);
   --color-cat-indigo: var(--cat-indigo);
