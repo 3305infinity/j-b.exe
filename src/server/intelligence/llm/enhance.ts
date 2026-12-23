@@ -249,6 +249,23 @@ export async function enhanceWithLlm(
     maxAttempts?: number;
     budget?: BudgetTracker | null;
     opportunityId?: string;
+    /**
+     * The listing text to extract from, when the caller already has it.
+     *
+     * `JobIntelligence.sourceDescription` is a verbatim copy of
+     * `Opportunity.descriptionText`, and storing both doubled the cost of
+     * the largest text in the database, so the copy is pruned once a
+     * record is extracted. A live pipeline run is unaffected — it builds
+     * its intelligence from the input it was handed, so the field is
+     * populated — but a caller re-enhancing a record loaded back from the
+     * store will find it null and should pass the opportunity's own
+     * description here.
+     *
+     * Without it such a call skips rather than misbehaves: an absent
+     * description falls under the length guard below and returns a
+     * skip reason, never a model call with nothing to read.
+     */
+    sourceText?: string | null;
   } = {},
 ): Promise<EnhanceResult> {
   const config = getLlmConfig();
@@ -263,7 +280,7 @@ export async function enhanceWithLlm(
       ? null
       : (options.budget ?? (options.provider ? null : await getBudgetTracker()));
 
-  const description = intel.sourceDescription ?? "";
+  const description = options.sourceText ?? intel.sourceDescription ?? "";
 
   if (!provider.available) {
     return {

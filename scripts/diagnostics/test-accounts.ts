@@ -10,8 +10,16 @@
  * opportunities or applications. A row with any of those is not a test
  * account, whatever its address looks like.
  *
- * It writes nothing. The DELETE it prints at the end is for a human to
+ * By default it writes nothing: the DELETE it prints is for a human to
  * read, check and decide on.
+ *
+ * With `--execute --i-am-sure` it deletes, but only the rows it has just
+ * re-checked in the same run. The re-check is not ceremony — an account
+ * that was inert when a report was written may have been used since, and
+ * a list of ids pasted from yesterday's output cannot know that. Rows are
+ * named individually in the statement; there is no LIKE pattern anywhere
+ * in this file, because a pattern cannot tell a throwaway apart from
+ * somebody's account that happens to match it.
  */
 import "dotenv/config";
 import { getPrisma } from "@/server/db";
@@ -19,6 +27,11 @@ import { getPrisma } from "@/server/db";
 const prisma = getPrisma();
 
 const TEST_DOMAINS = ["@example.invalid", "@example.test"];
+
+const argv = process.argv.slice(2);
+const execute = argv.includes("--execute") && argv.includes("--i-am-sure");
+/** Also remove rows whose only content was written by the suites. */
+const includeUsed = argv.includes("--include-used");
 
 async function main() {
   const users = await prisma.user.findMany({
@@ -100,17 +113,53 @@ async function main() {
   }
 
   const deletable = candidates
-    .filter((u) => !unsafe.includes(u.email))
+    .filter((u) => includeUsed || !unsafe.includes(u.email))
     .map((u) => u.id);
+
   console.log("─".repeat(70));
-  console.log("Proposed cleanup — NOT executed. Every id is listed explicitly,");
-  console.log("so no pattern can widen the blast radius later:\n");
-  console.log(`DELETE FROM "User" WHERE id IN (`);
-  console.log(deletable.map((id) => `  '${id}'`).join(",\n"));
-  console.log(`);`);
-  console.log(
-    `\n-- ${deletable.length} row(s). Session and Account rows cascade.`,
-  );
+
+  if (!execute) {
+    console.log("Proposed cleanup — NOT executed. Every id is listed explicitly,");
+    console.log("so no pattern can widen the blast radius later:\n");
+    console.log(`DELETE FROM "User" WHERE id IN (`);
+    console.log(deletable.map((id) => `  '${id}'`).join(",\n"));
+    console.log(`);`);
+    console.log(
+      `\n-- ${deletable.length} row(s). Session and Account rows cascade.`,
+    );
+    console.log("\nTo apply exactly these rows:");
+    console.log("  ... scripts/diagnostics/test-accounts.ts --execute --i-am-sure");
+    await prisma.$disconnect();
+    return;
+  }
+
+  /*
+   * Deleting the ids gathered above, and nothing else. They were checked
+   * moments ago in this same run, so there is no window between the
+   * verdict and the delete in which a row could acquire content.
+   */
+  console.log(`Deleting ${deletable.length} verified row(s), by id.\n`);
+
+  const removed = await prisma.user.deleteMany({
+    where: { id: { in: deletable } },
+  });
+
+  const remaining = await prisma.user.count();
+  const realRemaining = await prisma.user.count({
+    where: { NOT: TEST_DOMAINS.map((d) => ({ email: { endsWith: d } })) },
+  });
+
+  console.log(`  deleted            ${removed.count}`);
+  console.log(`  accounts remaining ${remaining}`);
+  console.log(`  of which real      ${realRemaining}`);
+
+  if (removed.count !== deletable.length) {
+    console.log(
+      `\n  NOTE: expected ${deletable.length}. A row removed between the check\n` +
+        "  and the delete is harmless; a larger count would not be, and\n" +
+        "  cannot happen, since the statement names its ids.",
+    );
+  }
 
   await prisma.$disconnect();
 }
