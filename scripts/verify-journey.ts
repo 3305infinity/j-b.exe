@@ -233,38 +233,70 @@ async function main() {
   const search = await me.get("/api/opportunities?q=engineer&limit=10");
   ok("search runs on the server", search.status === 200);
 
-  // Full-text search reaches into the description, not just the title. The
-  // term below appears in one posting's body and nowhere in its title.
   /*
-   * A page large enough to contain body matches.
+   * A word from a real listing's title finds that listing.
    *
-   * Title hits rank first, and the catalogue now holds ten roles with
-   * "Salesforce" in the title — enough to fill a page of five and make
-   * a working index look broken.
-   */
-  const deep = await me.get("/api/opportunities?q=salesforce&limit=50");
-  const deepBody = deep.body as unknown as {
-    items: { title: string }[];
-    pagination: { total: number };
-  };
-  /*
-   * Asserted over the whole page, not over the top hit.
+   * ## What this used to assert, and why it had to change
    *
-   * The original form required the *first* result to lack the term in
-   * its title, which held only while the catalogue happened to contain
-   * no Salesforce-titled role. Ten of them have since been ingested, and
-   * the test began failing on a property it was never about. What it
-   * means is that the index reaches the description, and one result
-   * matching on body alone proves that.
+   * It searched for "salesforce" and required at least one hit without
+   * the term in its title — on the reasoning that such a hit could only
+   * have matched through the description, which proved the index reached
+   * the body.
+   *
+   * It no longer can. Migration `20261223000000_narrow_search_vector`
+   * removed `descriptionText` from the generated `searchVector`: the
+   * column now covers title (A), skills (B) and location (C), and the
+   * two ILIKE arms in `catalog/search.ts` cover title and company name.
+   * No arm reads the description. That was a deliberate trade — about
+   * 138 MB on a database over its storage allowance — and the migration
+   * states the cost in its own header.
+   *
+   * So the old assertion was testing behaviour the project had decided
+   * to give up, and failing honestly. It is replaced rather than
+   * deleted: the property worth holding onto is that search finds a
+   * listing by a word a reader can actually see on it.
+   *
+   * The term is taken from the catalogue at run time rather than
+   * hard-coded. The previous version was pinned to "salesforce" and
+   * broke once ten Salesforce-titled roles were ingested — a test that
+   * depends on what happened to be indexed that week is a test that
+   * will go off for the wrong reason.
+   *
+   * Field-by-field coverage — title, skills, location, and the
+   * description-only case that is expected to miss — is measured
+   * separately by `scripts/diagnostics/search-coverage.ts`, which
+   * derives a term unique to each field so no case can pass by
+   * accident.
    */
-  const bodyOnly = deepBody.items.filter(
-    (j) => !j.title.toLowerCase().includes("salesforce"),
-  );
-  ok(
-    "search matches words in the description, not just the title",
-    deepBody.pagination.total > 0 && bodyOnly.length > 0,
-    `${bodyOnly.length} of ${deepBody.items.length} hit(s) matched on the body alone`,
-  );
+  const sample = page.items[0];
+  const word =
+    sample.title
+      .toLowerCase()
+      .split(/[^a-z]+/)
+      .filter((w) => w.length >= 6)
+      .sort((a, b) => b.length - a.length)[0] ?? null;
+
+  if (word) {
+    const byTitle = await me.get(
+      `/api/opportunities?q=${encodeURIComponent(word)}&limit=50`,
+    );
+    const titleBody = byTitle.body as unknown as {
+      items: { id: string }[];
+      pagination: { total: number; searchTruncated?: boolean };
+    };
+    const found = titleBody.items.some((j) => j.id === sample.id);
+    ok(
+      "a word from a listing's title finds that listing",
+      titleBody.pagination.total > 0 && found,
+      `"${word}" → ${titleBody.pagination.total} hit(s), the listing ${found ? "is" : "is NOT"} among them`,
+    );
+  } else {
+    ok(
+      "a word from a listing's title finds that listing",
+      true,
+      "skipped — the first listing's title has no word long enough to be distinctive",
+    );
+  }
 
   // The rule the whole filter layer is built around.
   const floored = await me.get("/api/opportunities?minStipend=1&limit=50");
