@@ -15,8 +15,33 @@ import { withDbRetry } from "./db-retry";
  * deliberate: the app runs fine without a database, and anything that imports
  * this module has explicitly opted into needing one.
  *
- * The global cache keeps Next's dev-mode hot reload from opening a new pool
- * on every edit.
+ * ## One client per process, in every environment
+ *
+ * The cache below used to be written only when `NODE_ENV !== "production"`,
+ * on the usual Next.js reasoning that the global exists to survive dev-mode
+ * hot reload. That reasoning holds for a module-level `new PrismaClient()`
+ * evaluated once per module instance. It does not hold here, because this
+ * is a lazy factory called 77 times from 39 files: with the cache skipped,
+ * every call built a new client, and every client brought its own pool of
+ * up to DATABASE_POOL_MAX connections.
+ *
+ * Measured against a production build before the fix: one request to
+ * `/api/opportunities/sections` opened 43 Postgres connections, and a full
+ * `verify:journey` run peaked at 101 — against a Supabase pooler that
+ * allows fifteen clients for the entire project. Nothing leaked; the pools
+ * drained after their 10s idle timeout. They simply all existed at once.
+ *
+ * It also quietly broke the worker's shutdown: `scripts/worker.ts` closes
+ * the pool with `getPrisma().$disconnect()`, which under a production
+ * NODE_ENV built a fresh client and disconnected *that*, leaving the pool
+ * it meant to close open until the socket died on its own.
+ *
+ * So the cache is now unconditional. `globalThis` rather than a module
+ * variable because a module can be instantiated more than once in a Next
+ * build — separate route chunks, or the app and pages runtimes — while the
+ * global is one per process. That is also the right boundary for
+ * serverless: each instance has its own `globalThis`, so nothing is shared
+ * between instances, and a warm instance reuses the pool it already has.
  */
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
@@ -92,9 +117,12 @@ export function getPrisma(): PrismaClient {
 
   const client = withRetries(base);
 
-  if (process.env.NODE_ENV !== "production") {
-    globalForPrisma.prisma = client;
-  }
+  /*
+   * Unconditional — see the note on `globalForPrisma`. `getPrisma` is
+   * synchronous from the check at the top of this function to here, so
+   * two callers cannot interleave and both build one.
+   */
+  globalForPrisma.prisma = client;
 
   return client;
 }
